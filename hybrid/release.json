@@ -1,1 +1,1 @@
-{"sourceCommit":"e5b260aa5d9eb95486649dab29522d717802e2be","build":"hybrid","base":"/i41-restore-preview/hybrid/"}
+{"sourceCommit":"3966ba29b4fbf8e786976d4a133d77cec647a6e9","build":"hybrid-vm03-origin","base":"/i41-restore-preview/hybrid/","modelOrigin":"https://models.i41.cn/restoreformer-pp-int8-v1.onnx"}
