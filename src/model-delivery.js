@@ -1,7 +1,6 @@
 export function selectModelUrl(mode) {
-  if (mode === 'hybrid') return 'https://dashancn.github.io/i41-restore-preview/assets/restoreformer_pp_int8w-Boeqyz6d.onnx';
   const filename = 'restoreformer-pp-int8-v1.onnx';
-  return mode === 'origin' ? `https://models.i41.cn/${filename}` : `./models/${filename}`;
+  return mode === 'origin' || mode === 'hybrid' ? `https://models.i41.cn/${filename}` : `./models/${filename}`;
 }
 
 export const modelConfig = Object.freeze({

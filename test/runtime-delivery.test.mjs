@@ -15,8 +15,8 @@ test('runtime is pinned and only the independent origin build changes its source
   assert.equal(runtimeConfig.sha256, '0663b902fb3937883a34375926bdfe3e1c86cd4c99cbc04c06a7cdf46c78bdde');
 });
 
-test('hybrid keeps the published model URL and moves only the runtime to i41', () => {
-  assert.equal(selectModelUrl('hybrid'), 'https://dashancn.github.io/i41-restore-preview/assets/restoreformer_pp_int8w-Boeqyz6d.onnx');
+test('hybrid loads both pinned assets from the VM03 origin', () => {
+  assert.equal(selectModelUrl('hybrid'), 'https://models.i41.cn/restoreformer-pp-int8-v1.onnx');
   assert.equal(selectRuntimeUrl('hybrid', './runtime.wasm'), selectRuntimeUrl('origin', './runtime.wasm'));
 });
 

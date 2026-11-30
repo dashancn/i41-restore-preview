@@ -33,11 +33,11 @@ npm exec -- vite preview --host 127.0.0.1 --base=/i41-restore-preview/
 
 ## 独立模型域名构建
 
-`npm run build:origin`（根路径）或 `npm run build:origin -- --base=/i41-restore-preview/`（预览子路径）不会打包模型文件。点击加载时固定从 `https://models.i41.cn` 请求 `/runtime/ort-1.21.0-0663b902fb39.wasm` 和 `/restoreformer-pp-int8-v1.onnx`，不发送 Cookie 或 Referer。WASM 与锁定的 ONNX Runtime Web 1.21.0 JS 配对，升级时须同时更新版本 URL、大小和 SHA-256。模型只有在核实分发许可、配置源站并通过下载验收后才可启用此产物。构建成功不代表模型已上线。
+`npm run build:origin`（根路径）或 `npm run build:origin -- --base=/i41-restore-preview/`（预览子路径）不会打包模型文件。点击加载时固定从 `https://models.i41.cn` 请求 `/runtime/ort-1.21.0-0663b902fb39.wasm` 和 `/restoreformer-pp-int8-v1.onnx`，不发送 Cookie 或 Referer。WASM 与锁定的 ONNX Runtime Web 1.21.0 JS 配对，升级时须同时更新版本 URL、大小和 SHA-256。VM03 验收源已经部署这两个固定资源；这项技术部署不替代模型权重许可审查。
 
-## 混合线路验收构建
+## VM03 模型源验收构建
 
-`npm run build:hybrid -- --base=/i41-restore-preview/` 不打包模型。它从 `models.i41.cn` 加载 WASM，继续从原 GitHub Pages 资源地址加载同一份模型，两个请求并行。此构建用于单独验证运行组件切换，不重新发布权重。应先在已允许的预览来源验证跨域加载，再用同一台大陆电脑、同一条网络对比冷启动与缓存命中；不以 LAN 测速代替。
+`npm run build:hybrid -- --base=/i41-restore-preview/` 不打包模型。它从 VM03 的 `models.i41.cn` 并行加载固定版本的 WASM 和同一份固定哈希模型。模型实际经 VM04 反向代理访问 VM03 源站；构建产物不包含权重。应先在已允许的预览来源验证跨域加载，再用大陆三网和海外网络分别验收冷启动与缓存命中；不以 LAN 测速代替。
 
 ## License
 
