@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 import { modelConfig } from './src/model-delivery.js';
 
 export default defineConfig(({ command, mode }) => {
-  if (mode === 'origin') return { publicDir: false };
+  if (mode === 'origin' || mode === 'hybrid') return { publicDir: false };
   if (command !== 'build') return {};
   return {
     plugins: [{

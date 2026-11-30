@@ -1,6 +1,8 @@
 import * as ort from 'onnxruntime-web/webgpu';
+import bundledRuntime from '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm?url';
 import { validateImageDimensions, selectProvider, imageDataToTensor, tensorToImageData } from './engine.js';
 import { loadModelBytes, modelConfig, openModelCache } from './model-delivery.js';
+import { loadSessionAssets, runtimeConfig, selectRuntimeUrl } from './runtime-delivery.js';
 
 const $ = id => document.getElementById(id);
 const inputCanvas = $('input');
@@ -12,6 +14,10 @@ let selectedFile = null;
 let objectUrl = null;
 let outputBlob = null;
 let modelProvider = null;
+
+const runtimeUrl = selectRuntimeUrl(import.meta.env.MODE, bundledRuntime);
+const seconds = ms => `${(ms / 1000).toFixed(1)} 秒`;
+const mb = bytes => (bytes / 1_000_000).toFixed(1);
 
 ort.env.wasm.numThreads = globalThis.crossOriginIsolated
   ? Math.min(4, navigator.hardwareConcurrency || 1)
@@ -83,41 +89,78 @@ $('load').addEventListener('click', async () => {
     message('当前浏览器无法使用 WebGPU。可手动选择 CPU 兼容模式。', 0);
     return;
   }
+  if (session && modelProvider === provider) {
+    message('当前运行模式已就绪，无需重新下载。', 100);
+    return;
+  }
   $('load').disabled = true;
+  $('provider').disabled = true;
+  $('file').disabled = true;
   $('run').disabled = true;
-  $('model-status').textContent = '正在检查缓存';
-  message('正在检查此浏览器的模型缓存…', 0);
-  try {
-    const started = performance.now();
-    await session?.release();
-    session = null;
-    const modelUrl = new URL(modelConfig.url, document.baseURI).href;
-    const loaded = await loadModelBytes(modelUrl, modelConfig, {
-      cache: await openModelCache(),
-      onProgress: (received) => {
-        $('model-status').textContent = '正在读取模型';
-        message(`已读取 ${Math.floor(received / 1_000_000)} / 约 74 MB…`, Math.floor(received / modelConfig.bytes * 80));
+  $('timing').textContent = '—';
+  $('model-status').textContent = '正在读取资源';
+  message('正在检查本地缓存，并准备并行读取运行组件与模型。', 0);
+  const started = performance.now();
+  const received = { runtime: 0, model: 0 };
+
+  const loadAsset = (key, label, url, config) => async signal => {
+    const status = $(`${key}-asset`);
+    const begin = performance.now();
+    status.textContent = `${label}：检查缓存`;
+    const result = await loadModelBytes(new URL(url, document.baseURI).href, config, {
+      cache: await openModelCache(config), signal,
+      onPhase: phase => {
+        if (signal.aborted) return;
+        status.textContent = `${label}：${{
+          cache: '校验本地缓存', connect: '等待响应', verify: '校验文件',
+        }[phase]}`;
+      },
+      onProgress: bytes => {
+        if (signal.aborted) return;
+        received[key] = bytes;
+        status.textContent = `${label}：已读取 ${mb(bytes)} / ${mb(config.bytes)} MB`;
+        $('progress').value = (received.runtime + received.model) / (runtimeConfig.bytes + modelConfig.bytes) * 100;
       },
     });
-    const source = loaded.source === 'cache' ? '已使用本地模型缓存' : '模型读取并校验完成';
-    $('model-status').textContent = `${source}，正在初始化`;
-    message(`${source}，正在初始化推理…`, 85);
-    session = await ort.InferenceSession.create(loaded.bytes, {
+    signal.throwIfAborted();
+    received[key] = config.bytes;
+    status.textContent = `${label}：${result.source === 'cache' ? '本地缓存' : '读取完成'} · ${seconds(performance.now() - begin)}`;
+    return result;
+  };
+  let initializing = false;
+  try {
+    await session?.release();
+    session = null;
+    const { model, runtime } = await loadSessionAssets({
+      loadModel: loadAsset('model', '模型', modelConfig.url, modelConfig),
+      loadRuntime: loadAsset('runtime', 'WASM', runtimeUrl, runtimeConfig),
+    });
+    initializing = true;
+    const initializingAt = performance.now();
+    $('model-status').textContent = '正在初始化推理';
+    message('两个文件均已校验，正在初始化推理。此阶段取决于设备性能。');
+    $('progress').removeAttribute('value');
+    ort.env.wasm.wasmBinary = runtime;
+    session = await ort.InferenceSession.create(model.bytes, {
       executionProviders: [provider],
       graphOptimizationLevel: 'all',
       preferredOutputLocation: provider === 'webgpu' ? 'cpu' : undefined,
     });
     modelProvider = provider;
     $('model-status').textContent = `${provider.toUpperCase()} 已就绪`;
-    $('timing').textContent = `加载 ${((performance.now() - started) / 1000).toFixed(1)} 秒`;
+    $('timing').textContent = `总计 ${seconds(performance.now() - started)} · 初始化 ${seconds(performance.now() - initializingAt)}`;
     $('run').disabled = !selectedFile;
-    message(`${source}，模型已就绪。`, 100);
+    message('模型已就绪。', 100);
   } catch (error) {
     session = null;
     $('model-status').textContent = '加载失败';
-    message(`模型加载失败：${error.message}。可重新点击“加载模型”再试。`, 0);
+    const retry = initializing ? '可刷新页面重试，或改选 CPU 模式。' : '可重新点击“加载模型”再试。';
+    message(`模型加载失败：${error.message}。${retry}`, 0);
   } finally {
+    ort.env.wasm.wasmBinary = undefined;
     $('load').disabled = false;
+    $('provider').disabled = false;
+    $('file').disabled = false;
   }
 });
 

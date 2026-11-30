@@ -29,12 +29,17 @@ npm run build -- --base=/i41-restore-preview/
 npm exec -- vite preview --host 127.0.0.1 --base=/i41-restore-preview/
 ```
 
-构建会拒绝缺失、大小不符或 SHA-256 错误的模型。浏览器每次初始化也会校验大小和 SHA-256，校验通过后才尝试写入该站点的模型缓存。缓存不可用时，仍可使用校验通过的下载数据。
+构建会拒绝缺失、大小不符或 SHA-256 错误的模型。点击加载后，WASM 与模型并行读取，分别显示等待响应、已读取字节、校验、本地缓存或读取完成；之后单独显示推理初始化。两份资源均校验大小和 SHA-256 后才写入该站点的缓存，缓存不可用也不阻断使用。网络等待或下载连续 45 秒没有收到数据时会报错，可手动重试；有数据到达时不受这个总时长限制。WASM 进度按解压后的大小计算，不是实际传输量。
 
 ## 独立模型域名构建
 
-`npm run build:origin`（根路径）或 `npm run build:origin -- --base=/i41-restore-preview/`（预览子路径）只打包页面和运行组件，不会打包模型文件。产物请求固定的 `https://models.i41.cn/restoreformer-pp-int8-v1.onnx`，无 Cookie 或 Referer。模型只有在核实分发许可、配置源站并通过下载验收后才可启用此产物。构建成功不代表该公开地址已可用。
+`npm run build:origin`（根路径）或 `npm run build:origin -- --base=/i41-restore-preview/`（预览子路径）不会打包模型文件。点击加载时固定从 `https://models.i41.cn` 请求 `/runtime/ort-1.21.0-0663b902fb39.wasm` 和 `/restoreformer-pp-int8-v1.onnx`，不发送 Cookie 或 Referer。WASM 与锁定的 ONNX Runtime Web 1.21.0 JS 配对，升级时须同时更新版本 URL、大小和 SHA-256。模型只有在核实分发许可、配置源站并通过下载验收后才可启用此产物。构建成功不代表模型已上线。
+
+## 混合线路验收构建
+
+`npm run build:hybrid -- --base=/i41-restore-preview/` 不打包模型。它从 `models.i41.cn` 加载 WASM，继续从原 GitHub Pages 资源地址加载同一份模型，两个请求并行。此构建用于单独验证运行组件切换，不重新发布权重。应先在已允许的预览来源验证跨域加载，再用同一台大陆电脑、同一条网络对比冷启动与缓存命中；不以 LAN 测速代替。
 
 ## License
+
 
 Preview source and RestoreFormer++ upstream source: Apache-2.0. ONNX Runtime Web: MIT. See `THIRD_PARTY_NOTICES.md` for the preview artifact and separate model-weight review.

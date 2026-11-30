@@ -1,4 +1,5 @@
 export function selectModelUrl(mode) {
+  if (mode === 'hybrid') return 'https://dashancn.github.io/i41-restore-preview/assets/restoreformer_pp_int8w-Boeqyz6d.onnx';
   const filename = 'restoreformer-pp-int8-v1.onnx';
   return mode === 'origin' ? `https://models.i41.cn/${filename}` : `./models/${filename}`;
 }
@@ -7,22 +8,27 @@ export const modelConfig = Object.freeze({
   url: selectModelUrl(import.meta.env?.MODE),
   bytes: 74375477,
   sha256: '4b3983dba15b8dd26db1bc94be57558ca4d783424ca6f3715676ab53450bcb6c',
+  encodedTransfer: true,
 });
 
-export async function openModelCache() {
-  try { return await globalThis.caches?.open(`i41-restore-model-${modelConfig.sha256}`); }
+export async function openModelCache(config = modelConfig) {
+  try { return await globalThis.caches?.open(`i41-restore-model-${config.sha256}`); }
   catch { return undefined; }
 }
 
-async function verify(response, config, subtle, onProgress) {
-  if (response.status !== 200) throw new Error(`模型请求返回 HTTP ${response.status}`);
+async function verify(response, config, subtle, { onProgress, onPhase, onReadEnd } = {}) {
+  const label = config.label ?? '模型';
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`请求返回 HTTP ${response.status}`);
+  }
   const length = response.headers.get('Content-Length');
   const encoding = response.headers.get('Content-Encoding');
-  if (length !== null && (!encoding || encoding === 'identity') && Number(length) !== config.bytes) {
+  if (!config.encodedTransfer && length !== null && (!encoding || encoding === 'identity') && Number(length) !== config.bytes) {
     await response.body?.cancel().catch(() => {});
-    throw new Error('模型文件大小不符');
+    throw new Error('文件大小不符');
   }
-  if (!response.body) throw new Error('模型响应没有内容');
+  if (!response.body) throw new Error('响应没有内容');
   const data = new Uint8Array(config.bytes);
   const reader = response.body.getReader();
   let offset = 0;
@@ -30,7 +36,7 @@ async function verify(response, config, subtle, onProgress) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.byteLength > data.byteLength - offset) throw new Error('模型文件大小超出预期');
+      if (value.byteLength > data.byteLength - offset) throw new Error('文件大小超出预期');
       data.set(value, offset);
       offset += value.byteLength;
       onProgress?.(offset);
@@ -41,30 +47,60 @@ async function verify(response, config, subtle, onProgress) {
   } finally {
     reader.releaseLock();
   }
-  if (offset !== config.bytes) throw new Error('模型文件大小不符');
+  onReadEnd?.();
+  if (offset !== config.bytes) throw new Error('文件大小不符');
+  onPhase?.('verify');
   const hash = new Uint8Array(await subtle.digest('SHA-256', data));
   const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  if (hex !== config.sha256) throw new Error('模型文件 SHA-256 校验失败');
+  if (hex !== config.sha256) throw new Error(`${label} SHA-256 校验失败`);
   return data;
 }
 
 export async function loadModelBytes(url, config, {
-  cache, fetchModel = globalThis.fetch, subtle = globalThis.crypto?.subtle, onProgress, signal,
+  cache, fetchModel = globalThis.fetch, subtle = globalThis.crypto?.subtle,
+  onProgress, onPhase, signal, idleTimeoutMs = 45_000,
 } = {}) {
   if (!subtle) throw new Error('模型校验需要 HTTPS 或本机安全环境');
   let previous;
   try { previous = await cache?.match(url); } catch { /* storage disabled */ }
   if (previous) {
+    onPhase?.('cache');
     try { return { bytes: await verify(previous, config, subtle), source: 'cache' }; }
     catch {
       try { await cache.delete(url); } catch { /* a bad cache entry is not trusted */ }
     }
   }
-  const response = await fetchModel(url, {
-    credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-    cache: previous ? 'reload' : 'default', signal,
-  });
-  const bytes = await verify(response, config, subtle, onProgress);
+  const request = new AbortController();
+  const abort = () => request.abort(signal.reason);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  let timer;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => request.abort(new Error('连接长时间没有收到数据')), idleTimeoutMs);
+  };
+  let bytes;
+  try {
+    request.signal.throwIfAborted();
+    onPhase?.('connect');
+    arm();
+    const response = await fetchModel(url, {
+      credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+      cache: previous ? 'reload' : 'default', signal: request.signal,
+    });
+    arm();
+    bytes = await verify(response, config, subtle, {
+      onProgress: (received) => { arm(); onProgress?.(received); },
+      onPhase,
+      onReadEnd: () => clearTimeout(timer),
+    });
+    request.signal.throwIfAborted();
+  } catch (error) {
+    throw request.signal.aborted ? request.signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
   try {
     await cache?.put(url, new Response(bytes, { headers: { 'Content-Length': String(bytes.byteLength) } }));
   } catch { /* cache quota/restrictions do not prevent inference */ }

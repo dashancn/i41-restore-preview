@@ -9,6 +9,7 @@
     "test:browser": "node test/browser.mjs",
     "build": "vite build",
     "build:origin": "vite build --mode origin",
+    "build:hybrid": "vite build --mode hybrid",
     "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {

@@ -11,6 +11,7 @@
 ## ONNX Runtime Web
 
 - Upstream: https://github.com/microsoft/onnxruntime
-- License: MIT
+- License: MIT, Copyright (c) Microsoft Corporation. [License](https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.21.0/LICENSE) · [Third-party notices](https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.21.0/ThirdPartyNotices.txt)
+- The versioned WASM served by the independent origin is the unmodified WebGPU/JSEP binary from `onnxruntime-web@1.21.0`. Its license and upstream notices are served alongside it on that origin. This runtime does not include RestoreFormer++ model weights.
 
 This preview is an independent technical experiment and is not endorsed by the upstream authors.
