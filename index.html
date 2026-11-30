@@ -14,7 +14,7 @@
       <p class="eyebrow">WebGPU 本机推理实验</p>
       <h1>在浏览器中修复模糊人脸</h1>
       <p>本页仅用于验证 RestoreFormer++ 在真实电脑 GPU 上的速度和效果。照片不会上传，全部处理发生在当前浏览器标签页。</p>
-      <div class="notice"><strong>首次需下载约 74 MB 模型。</strong> 推荐 Windows / macOS 电脑最新版 Chrome 或 Edge，并开启硬件加速。浏览器通常会缓存已下载资源。</div>
+      <div class="notice"><strong>首次需下载约 74 MB 模型。</strong> 首次初始化还会加载约 24 MB 推理组件（传输大小随压缩而变），速度取决于网络和设备。再次加载时会检查模型缓存。推荐使用最新版 Chrome 或 Edge，并开启图形加速。</div>
       <div class="warning">当前仅支持已裁剪、已对齐的单张人脸。模型会生成缺失细节，可能改变五官，不用于身份核验、取证或证件照真实性判断。</div>
     </section>
 

@@ -1,9 +1,3 @@
-export const modelConfig = Object.freeze({
-  url: new URL('../restoreformer_pp_int8w.onnx', import.meta.url).href,
-  bytes: 74375477,
-  sha256: '4b3983dba15b8dd26db1bc94be57558ca4d783424ca6f3715676ab53450bcb6c',
-  inputSize: 512,
-});
 
 export function validateImageDimensions(width, height) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)

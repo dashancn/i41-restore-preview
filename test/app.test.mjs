@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { modelConfig, validateImageDimensions, selectProvider } from '../src/engine.js';
+import { validateImageDimensions, selectProvider } from '../src/engine.js';
+import { modelConfig } from '../src/model-delivery.js';
 
 test('model config pins the reviewed INT8 artifact', () => {
   assert.equal(modelConfig.bytes, 74375477);
   assert.equal(modelConfig.sha256, '4b3983dba15b8dd26db1bc94be57558ca4d783424ca6f3715676ab53450bcb6c');
-  assert.match(modelConfig.url, /restoreformer_pp_int8w\.onnx$/);
+  assert.match(modelConfig.url, /restoreformer-pp-int8-v1\.onnx$/);
 });
 
 test('image dimensions reject unsafe inputs', () => {

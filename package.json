@@ -5,10 +5,11 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node --test test/app.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",
     "build": "vite build",
-    "dev": "vite --host 0.0.0.0"
+    "build:origin": "vite build --mode origin",
+    "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {
     "onnxruntime-web": "1.21.0"

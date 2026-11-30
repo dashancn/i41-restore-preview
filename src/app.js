@@ -1,5 +1,6 @@
 import * as ort from 'onnxruntime-web/webgpu';
-import { modelConfig, validateImageDimensions, selectProvider, imageDataToTensor, tensorToImageData } from './engine.js';
+import { validateImageDimensions, selectProvider, imageDataToTensor, tensorToImageData } from './engine.js';
+import { loadModelBytes, modelConfig, openModelCache } from './model-delivery.js';
 
 const $ = id => document.getElementById(id);
 const inputCanvas = $('input');
@@ -84,12 +85,24 @@ $('load').addEventListener('click', async () => {
   }
   $('load').disabled = true;
   $('run').disabled = true;
-  $('model-status').textContent = '正在下载并初始化';
-  message('正在下载约 74 MB 模型，首次使用请保持页面打开…', 10);
+  $('model-status').textContent = '正在检查缓存';
+  message('正在检查此浏览器的模型缓存…', 0);
   try {
     const started = performance.now();
-    session?.release?.();
-    session = await ort.InferenceSession.create(modelConfig.url, {
+    await session?.release();
+    session = null;
+    const modelUrl = new URL(modelConfig.url, document.baseURI).href;
+    const loaded = await loadModelBytes(modelUrl, modelConfig, {
+      cache: await openModelCache(),
+      onProgress: (received) => {
+        $('model-status').textContent = '正在读取模型';
+        message(`已读取 ${Math.floor(received / 1_000_000)} / 约 74 MB…`, Math.floor(received / modelConfig.bytes * 80));
+      },
+    });
+    const source = loaded.source === 'cache' ? '已使用本地模型缓存' : '模型读取并校验完成';
+    $('model-status').textContent = `${source}，正在初始化`;
+    message(`${source}，正在初始化推理…`, 85);
+    session = await ort.InferenceSession.create(loaded.bytes, {
       executionProviders: [provider],
       graphOptimizationLevel: 'all',
       preferredOutputLocation: provider === 'webgpu' ? 'cpu' : undefined,
@@ -98,11 +111,11 @@ $('load').addEventListener('click', async () => {
     $('model-status').textContent = `${provider.toUpperCase()} 已就绪`;
     $('timing').textContent = `加载 ${((performance.now() - started) / 1000).toFixed(1)} 秒`;
     $('run').disabled = !selectedFile;
-    message('模型已就绪。', 100);
+    message(`${source}，模型已就绪。`, 100);
   } catch (error) {
     session = null;
     $('model-status').textContent = '加载失败';
-    message(`模型加载失败：${error.message}`, 0);
+    message(`模型加载失败：${error.message}。可重新点击“加载模型”再试。`, 0);
   } finally {
     $('load').disabled = false;
   }
