@@ -1,0 +1,33 @@
+{
+  "modelRepository": "https://huggingface.co/simonw/Moebius-ONNX",
+  "modelRevision": "5bf1ef5d2861ec01a727183a3f95dc64f352120e",
+  "browserReference": "https://github.com/simonw/moebius-web",
+  "browserReferenceCommit": "080be6e737ec976130e260d34707d7d9b7f63d5b",
+  "upstreamModel": "https://huggingface.co/hustvl/Moebius",
+  "upstreamModelRevision": "0fc199d0b8f75f7ac6752fe947b0c72d90c3285f",
+  "upstreamModelPath": "ft_places2/diffusion_pytorch_model.bin",
+  "upstreamModelLfsSha256": "6525afb888e55f9b5c74fa0a5d19ca0762d720d6c716fb0f8422fbeb6868a09a",
+  "vaeSource": "https://huggingface.co/hustvl/PixelHacker",
+  "vaeRevision": "e62bf3d9f45843f8ea5e79638eb74b5b270da2fd",
+  "vaePath": "vae/diffusion_pytorch_model.bin",
+  "vaeLfsSha256": "a59d7ea697f2942d22002dc3469e8c53db807a6b78f7f5ec03bd4c1f70f98efe",
+  "trainingDatasetDisclosure": "PLACES2_TERMS_DISCLOSURE.md",
+  "licenseEvidence": [
+    "MOEBIUS_ONNX_APACHE-2.0.txt",
+    "MOEBIUS_UPSTREAM_APACHE-2.0.txt",
+    "PIXELHACKER_APACHE-2.0.txt",
+    "MOEBIUS_ONNX_MODEL_CARD.md",
+    "MOEBIUS_HF_MODEL_CARD_MIT.md",
+    "PIXELHACKER_HF_MODEL_CARD_MIT.md",
+    "PLACES2_TERMS_DISCLOSURE.md",
+    "onnxruntime-LICENSE.txt",
+    "onnxruntime-ThirdPartyNotices.txt"
+  ],
+  "licenseNote": "The reviewed ONNX repository and GitHub upstream license files state Apache-2.0, while the upstream Hugging Face model cards state MIT. The ft_places2 checkpoint and PixelHacker VAE revisions are pinned above. Places2 image-data terms restrict dataset use; this engineering record does not assert whether those terms apply to separately released weights or provide a legal opinion.",
+  "verifiedHere": {
+    "localBytesAndSha256": true,
+    "nodeWasmEncoderSession": true,
+    "webgpuOnTargetWindowsRtx3060": false,
+    "identityFaithfulReconstruction": false
+  }
+}
