@@ -1,0 +1,1 @@
+{"sourceCommit":"9c2c8c1bde3aa7f7ed531f54323deca63a460150","build":"identity-preserving-quality-v1","base":"/i41-restore-preview/quality/","defaultStrength":35,"damageSuppressionDefault":false,"modelOrigin":"https://models.i41.cn/restoreformer-pp-int8-v1.onnx"}
