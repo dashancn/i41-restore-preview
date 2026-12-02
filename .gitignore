@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-origin/
+dist-v2/
 .DS_Store
 *.log
 *.onnx

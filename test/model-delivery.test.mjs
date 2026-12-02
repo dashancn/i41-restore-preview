@@ -37,6 +37,16 @@ test('verified cache is used without a network request', async () => {
   assert.deepEqual(await load({ cache, fetchModel: () => assert.fail('network') }), { bytes, source: 'cache' });
 });
 
+test('an aborted cache verification stops before hashing or network fallback', async () => {
+  const controller = new AbortController();
+  controller.abort(new DOMException('cancelled', 'AbortError'));
+  const cache = {
+    match: async () => cached(bytes),
+    delete: async () => assert.fail('valid cache must not be deleted on cancellation'),
+  };
+  await assert.rejects(load({ cache, signal: controller.signal, fetchModel: () => assert.fail('network') }), /cancelled/);
+});
+
 test('corrupted cache is dropped and replaced only with verified network bytes', async () => {
   let deleted, saved;
   const cache = { match: async () => cached(new Uint8Array([0, 0, 0, 0])), delete: async (key) => { deleted = key; }, put: async (key, response) => { assert.equal(key, url); saved = new Uint8Array(await response.arrayBuffer()); } };
@@ -56,6 +66,30 @@ test('HTTP errors, truncated responses, oversized streams and bad hashes are not
   ]) {
     await assert.rejects(load({ cache, fetchModel: async () => response }), error);
   }
+});
+
+test('callers can require persistent cache for assets too large to safely keep or download twice', async () => {
+  const cache = { match: async () => undefined, put: async () => { throw new Error('quota'); } };
+  await assert.rejects(load({ cache, fetchModel: async () => cached(bytes), requireCache: true }), /持久缓存/);
+});
+
+test('cancellation during a persistent cache write never reports a successful load', async () => {
+  const controller = new AbortController();
+  let beginWrite;
+  const writing = new Promise(resolve => { beginWrite = resolve; });
+  let finishWrite;
+  const cache = {
+    match: async () => undefined,
+    put: async () => {
+      beginWrite();
+      await new Promise(resolve => { finishWrite = resolve; });
+    },
+  };
+  const pending = load({ cache, signal: controller.signal, fetchModel: async () => cached(bytes), requireCache: true });
+  await writing;
+  controller.abort(new DOMException('cancelled during cache write', 'AbortError'));
+  finishWrite();
+  await assert.rejects(pending, /cancelled during cache write/);
 });
 
 test('cache storage failures do not prevent browser inference from verified bytes', async () => {
