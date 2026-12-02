@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import bundledRuntime from '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm?url';
-import { validateImageDimensions, selectProvider, imageDataToTensor, tensorToImageData } from './engine.js';
+import { blendImageData, suppressPhotoDamage, validateImageDimensions, selectProvider, imageDataToTensor, tensorToImageData } from './engine.js';
 import { loadModelBytes, modelConfig, openModelCache } from './model-delivery.js';
 import { loadSessionAssets, runtimeConfig, selectRuntimeUrl } from './runtime-delivery.js';
 
@@ -14,6 +14,12 @@ let selectedFile = null;
 let objectUrl = null;
 let outputBlob = null;
 let modelProvider = null;
+let inputPixels = null;
+let restoredRgba = null;
+let previewVersion = 0;
+let imageVersion = 0;
+let sessionVersion = 0;
+let inferenceActive = false;
 
 const runtimeUrl = selectRuntimeUrl(import.meta.env.MODE, bundledRuntime);
 const seconds = ms => `${(ms / 1000).toFixed(1)} 秒`;
@@ -28,6 +34,24 @@ ort.env.wasm.simd = true;
 function message(text, progress) {
   $('message').textContent = text;
   if (progress !== undefined) $('progress').value = progress;
+}
+
+const restoreStrength = () => Number($('restore-strength').value) / 100;
+
+async function renderRestoredPreview() {
+  if (!inputPixels || !restoredRgba) return false;
+  const version = ++previewVersion;
+  const blended = blendImageData(inputPixels.data, restoredRgba, restoreStrength());
+  const preview = suppressPhotoDamage(blended, 512, 512, { enabled: $('damage-suppression').checked });
+  outputContext.putImageData(new ImageData(preview, 512, 512), 0, 0);
+  outputBlob = null;
+  $('download').disabled = true;
+  const blob = await new Promise((resolve, reject) =>
+    outputCanvas.toBlob(value => value ? resolve(value) : reject(new Error('导出失败')), 'image/png'));
+  if (version !== previewVersion) return false;
+  outputBlob = blob;
+  $('download').disabled = false;
+  return true;
 }
 
 async function detectGpu() {
@@ -57,10 +81,15 @@ async function detectGpu() {
 let gpuReady = false;
 
 $('file').addEventListener('change', async () => {
+  const fileImageVersion = ++imageVersion;
   selectedFile = $('file').files?.[0] || null;
   $('run').disabled = true;
   $('download').disabled = true;
   outputBlob = null;
+  inputPixels = null;
+  restoredRgba = null;
+  previewVersion += 1;
+  outputContext.clearRect(0, 0, 512, 512);
   if (!selectedFile) return;
   if (selectedFile.size > 20 * 1024 * 1024) {
     message('文件超过 20 MiB，请选择更小的图片。', 0);
@@ -72,17 +101,42 @@ $('file').addEventListener('change', async () => {
   image.src = objectUrl;
   try {
     await image.decode();
+    if (fileImageVersion !== imageVersion) return;
     validateImageDimensions(image.naturalWidth, image.naturalHeight);
     inputContext.clearRect(0, 0, 512, 512);
     inputContext.drawImage(image, 0, 0, 512, 512);
+    inputPixels = inputContext.getImageData(0, 0, 512, 512);
     $('run').disabled = !session;
     message(`图片已准备：${image.naturalWidth} × ${image.naturalHeight}，将缩放为 512 × 512。`, 0);
   } catch (error) {
+    if (fileImageVersion !== imageVersion) return;
     message(`图片读取失败：${error.message}`, 0);
   }
 });
 
+$('restore-strength').addEventListener('input', async () => {
+  $('restore-strength-value').textContent = `${$('restore-strength').value}%`;
+  if (!restoredRgba) return;
+  try {
+    if (await renderRestoredPreview())
+      message(`已应用 ${$('restore-strength').value}% 修复强度，无需重新推理。`, 100);
+  } catch (error) {
+    message(`预览更新失败：${error.message}`, 0);
+  }
+});
+
+$('damage-suppression').addEventListener('change', async () => {
+  if (!restoredRgba) return;
+  try {
+    if (await renderRestoredPreview())
+      message($('damage-suppression').checked ? '已启用轻度去斑；只处理高置信度孤立损伤。' : '已关闭轻度去斑，保留原始融合结果。', 100);
+  } catch (error) {
+    message(`预览更新失败：${error.message}`, 0);
+  }
+});
+
 $('load').addEventListener('click', async () => {
+  if (inferenceActive) return;
   const requested = $('provider').value;
   const provider = selectProvider({ webgpu: gpuReady, requested });
   if (!provider) {
@@ -129,6 +183,7 @@ $('load').addEventListener('click', async () => {
   };
   let initializing = false;
   try {
+    sessionVersion += 1;
     await session?.release();
     session = null;
     const { model, runtime } = await loadSessionAssets({
@@ -149,7 +204,7 @@ $('load').addEventListener('click', async () => {
     modelProvider = provider;
     $('model-status').textContent = `${provider.toUpperCase()} 已就绪`;
     $('timing').textContent = `总计 ${seconds(performance.now() - started)} · 初始化 ${seconds(performance.now() - initializingAt)}`;
-    $('run').disabled = !selectedFile;
+    $('run').disabled = !inputPixels;
     message('模型已就绪。', 100);
   } catch (error) {
     session = null;
@@ -165,27 +220,38 @@ $('load').addEventListener('click', async () => {
 });
 
 $('run').addEventListener('click', async () => {
-  if (!session || !selectedFile) return;
+  if (!session || !selectedFile || !inputPixels || inferenceActive) return;
+  const runImageVersion = imageVersion;
+  const runSessionVersion = sessionVersion;
+  const runSession = session;
+  const runPixels = inputPixels;
+  inferenceActive = true;
   $('run').disabled = true;
   $('download').disabled = true;
+  $('file').disabled = true;
+  $('load').disabled = true;
+  $('provider').disabled = true;
   message(`正在使用 ${modelProvider.toUpperCase()} 修复…`, 20);
   try {
-    const pixels = inputContext.getImageData(0, 0, 512, 512);
-    const input = new ort.Tensor('float32', imageDataToTensor(pixels.data, 512, 512), [1, 3, 512, 512]);
+    const input = new ort.Tensor('float32', imageDataToTensor(runPixels.data, 512, 512), [1, 3, 512, 512]);
     const started = performance.now();
-    const outputs = await session.run({ [session.inputNames[0]]: input }, [session.outputNames[0]]);
+    const outputs = await runSession.run({ [runSession.inputNames[0]]: input }, [runSession.outputNames[0]]);
+    if (runImageVersion !== imageVersion || runSessionVersion !== sessionVersion) return;
     const elapsed = performance.now() - started;
-    const result = outputs[session.outputNames[0]];
-    const rgba = tensorToImageData(result.data, 512, 512);
-    outputContext.putImageData(new ImageData(rgba, 512, 512), 0, 0);
-    outputBlob = await new Promise((resolve, reject) => outputCanvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('导出失败')), 'image/png'));
+    const result = outputs[runSession.outputNames[0]];
+    restoredRgba = tensorToImageData(result.data, 512, 512);
+    await renderRestoredPreview();
     $('timing').textContent = `推理 ${(elapsed / 1000).toFixed(1)} 秒`;
-    $('download').disabled = false;
-    message('修复完成。结果可能生成不存在的细节，请与原图对比。', 100);
+    message(`修复完成，当前使用 ${$('restore-strength').value}% 保真融合。可直接调整强度，不会再次推理。`, 100);
   } catch (error) {
+    if (runImageVersion !== imageVersion || runSessionVersion !== sessionVersion) return;
     message(`修复失败：${error.message}`, 0);
   } finally {
-    $('run').disabled = false;
+    inferenceActive = false;
+    $('file').disabled = false;
+    $('load').disabled = false;
+    $('provider').disabled = false;
+    $('run').disabled = !session || !inputPixels;
   }
 });
 

@@ -30,6 +30,14 @@
         <label>运行模式
           <select id="provider"><option value="webgpu">WebGPU（推荐）</option><option value="wasm">CPU 兼容模式（很慢）</option></select>
         </label>
+        <label class="strength-control">修复强度
+          <span><output id="restore-strength-value" for="restore-strength">35%</output> · 保真优先</span>
+          <input id="restore-strength" type="range" min="0" max="100" step="5" value="35" />
+          <small>数值越低越接近原人物；调整无需重新推理。</small>
+        </label>
+        <label class="damage-control"><span><input id="damage-suppression" type="checkbox" /> 轻度去斑</span>
+          <small>可选：保守压制孤立污点和短划痕，不处理长折痕或大片破损。</small>
+        </label>
         <button id="load" type="button">加载模型</button>
         <button id="run" type="button" disabled>开始修复</button>
         <button id="download" type="button" disabled>下载结果 PNG</button>
