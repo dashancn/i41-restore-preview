@@ -1,10 +1,11 @@
-import * as ort from 'onnxruntime-web/webgpu';
+import * as ort from 'onnxruntime-web-v2/webgpu';
 import { loadModelBytes, openModelCache } from '../../src/model-delivery.js';
 import { makeDDIM, ddimStep } from './ddim.js';
 import {
   IMAGE_SIZE, LATENT_SIZE, canvasToChw, chwToRgba, makeMaskedChw, maskToLatent, randn,
 } from './v2-engine.js';
 import { inpaintModelConfigs } from './v2-models.js';
+import { assertUnetProbe, makeUnetProbeInputs, summarizeUnetProbe } from './runtime-diagnostics.js';
 import { runSerialInpaint } from './workflow.js';
 
 const SCALE = 0.13025;
@@ -59,10 +60,31 @@ export class InpaintPipeline {
       graphOptimizationLevel: 'all',
       preferredOutputLocation: 'cpu',
     });
-    signal?.throwIfAborted();
-    onProgress?.({ stage: 'initialized', role, config });
     result = null;
-    return { role, session };
+    try {
+      signal?.throwIfAborted();
+      if (role === 'unet') {
+        await this.verifyUnetSession(session, signal, onProgress);
+      }
+      onProgress?.({ stage: 'initialized', role, config });
+      return { role, session };
+    } catch (error) {
+      await session.release();
+      throw error;
+    }
+  }
+
+  async verifyUnetSession(session, signal, onProgress) {
+    signal?.throwIfAborted();
+    onProgress?.({ stage: 'validate', role: 'unet' });
+    const inputs = makeUnetProbeInputs();
+    const probe = await session.run({
+      latent: new ort.Tensor('float32', inputs.latent, [2, 9, LATENT_SIZE, LATENT_SIZE]),
+      timesteps: new ort.Tensor('int64', inputs.timesteps, [2]),
+      input_ids: new ort.Tensor('int64', inputs.inputIds, [2, IDS]),
+    });
+    signal?.throwIfAborted();
+    assertUnetProbe(summarizeUnetProbe(probe.noise.data, probe.noise.dims));
   }
 
   async releaseSession(wrapper) {

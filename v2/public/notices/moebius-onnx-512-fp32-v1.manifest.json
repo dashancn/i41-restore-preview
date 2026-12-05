@@ -28,9 +28,12 @@
   ],
   "runtime": {
     "package": "onnxruntime-web",
-    "version": "1.21.0",
-    "wasmUrl": "https://models.i41.cn/runtime/ort-1.21.0-0663b902fb39.wasm",
-    "wasmBytes": 23914392,
-    "wasmSha256": "0663b902fb3937883a34375926bdfe3e1c86cd4c99cbc04c06a7cdf46c78bdde"
+    "version": "1.27.0",
+    "npmTarball": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.27.0.tgz",
+    "npmIntegrity": "sha512-ogDLsqIozHZwifPuN37OproAo0byX6t43/bP8GzeZWBWD6MOGExswFAx3up4NS/vvWBOg2u2PXomDt3rMmdQSg==",
+    "wasmUrl": "https://models.i41.cn/runtime/ort-1.27.0-7e83cd6cee77.wasm",
+    "wasmBytes": 24254953,
+    "wasmSha256": "7e83cd6cee77e478bc96a7e91b198144fb5e4126287daf1f9b54bb195ebcd55a",
+    "provenance": "ORT_RUNTIME_PROVENANCE.md"
   }
 }

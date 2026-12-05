@@ -36,6 +36,11 @@ export function describeRunProgress(event = {}) {
     text: `正在初始化${label} WebGPU 会话；首次编译可能需要较长时间…`,
   };
 
+  if (stage === 'validate' && role === 'unet') return {
+    percent: 23.5,
+    text: '正在校验生成模型 WebGPU 数值；异常输出会被阻止…',
+  };
+
   if (stage === 'initialized') return {
     percent: role === 'encoder' ? 10 : role === 'unet' ? 24 : 95,
     text: `${label}已初始化。`,

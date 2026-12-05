@@ -1,7 +1,6 @@
-import * as ort from 'onnxruntime-web/webgpu';
+import * as ort from 'onnxruntime-web-v2/webgpu';
 import { suppressPhotoDamage, validateImageDimensions } from '../../src/engine.js';
 import { loadModelBytes, openModelCache } from '../../src/model-delivery.js';
-import { runtimeConfig } from '../../src/runtime-delivery.js';
 import { InpaintPipeline } from './pipeline.js';
 import {
   IMAGE_SIZE, applyFaceProtection, composeRoiPixels, fitPreviewRect, inwardFeatherMask, maskCanvasToBinary,
@@ -9,6 +8,7 @@ import {
 } from './v2-engine.js';
 import { inpaintModelBytes } from './v2-models.js';
 import { describeRunProgress } from './run-progress.js';
+import { v2RuntimeConfig } from './runtime-delivery.js';
 
 const $ = id => document.getElementById(id);
 const inputCanvas = $('input');
@@ -21,9 +21,9 @@ const originalCanvas = document.createElement('canvas');
 const originalContext = originalCanvas.getContext('2d', { willReadFrequently: true });
 const fullResultCanvas = document.createElement('canvas');
 const fullResultContext = fullResultCanvas.getContext('2d', { willReadFrequently: true });
-const GENERATION_ENABLED = false;
-const runtimeUrl = 'https://models.i41.cn/runtime/ort-1.21.0-0663b902fb39.wasm';
-const totalAssetBytes = runtimeConfig.bytes + inpaintModelBytes;
+const GENERATION_ENABLED = import.meta.env.VITE_V2_CANARY === '1';
+const runtimeUrl = v2RuntimeConfig.url;
+const totalAssetBytes = v2RuntimeConfig.bytes + inpaintModelBytes;
 
 ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 ort.env.wasm.proxy = false;
@@ -42,6 +42,7 @@ let undoStack = [];
 let redoStack = [];
 let tool = 'paint';
 let previousPoint = null;
+let activePointerId = null;
 let imageVersion = 0;
 let runGeneration = 0;
 let loadGeneration = 0;
@@ -96,9 +97,16 @@ function pushUndo(snapshot) {
   updateHistoryButtons();
 }
 
-function finishStroke() {
-  if (!painting) return;
+function endPointerCapture() {
+  const pointerId = activePointerId;
+  activePointerId = null;
+  if (pointerId !== null && maskCanvas.hasPointerCapture(pointerId)) maskCanvas.releasePointerCapture(pointerId);
+}
+
+function finishStroke(event) {
+  if (!painting || (event && event.pointerId !== activePointerId)) return;
   painting = false;
+  endPointerCapture();
   previousPoint = null;
   if (strokeSnapshot) {
     pushUndo(strokeSnapshot);
@@ -107,9 +115,10 @@ function finishStroke() {
   strokeSnapshot = null;
 }
 
-function cancelStroke() {
-  if (!painting) return;
+function cancelStroke(event) {
+  if (!painting || (event && event.pointerId !== activePointerId)) return;
   painting = false;
+  endPointerCapture();
   previousPoint = null;
   if (strokeSnapshot) restoreMask(strokeSnapshot, false);
   strokeSnapshot = null;
@@ -124,8 +133,10 @@ function setBusy(value) {
   $('clear-mask').disabled = value;
   $('paint').disabled = value;
   $('erase').disabled = value;
+  $('rectangle').disabled = value;
   $('protect-face').disabled = true;
   $('allow-face-generation').disabled = value;
+  $('allow-large-generation').disabled = value;
   $('brush').disabled = value;
   $('generated-strength').disabled = value;
   $('damage-suppression').disabled = value;
@@ -144,6 +155,7 @@ async function detectGpu() {
     message('V2 生成已临时暂停；修复并通过真实设备回归验证后才会重新开放。', 0);
     return false;
   }
+  $('generation-gate').innerHTML = '<strong>V2 数值修复验证版。</strong>已切换到上游锁定的 ONNX Runtime Web 1.27.0；仍需真实 WebGPU 设备验收，测试结果不得视为正式修复完成。';
   if (!navigator.gpu) {
     $('gpu-status').textContent = '不可用';
     $('load').disabled = true;
@@ -241,6 +253,25 @@ function paintLine(from, to) {
   maskContext.moveTo(start.x, start.y);
   maskContext.lineTo(end.x, end.y);
   maskContext.stroke();
+  maskContext.restore();
+  updateMaskStatus();
+}
+
+function paintRectangle(from, to) {
+  if (!viewRect) return;
+  const start = clampPointToImage(from);
+  const end = clampPointToImage(to);
+  const left = Math.min(start.x, end.x);
+  const top = Math.min(start.y, end.y);
+  const width = Math.abs(end.x - start.x);
+  const height = Math.abs(end.y - start.y);
+  maskContext.save();
+  maskContext.beginPath();
+  maskContext.rect(viewRect.x, viewRect.y, viewRect.width, viewRect.height);
+  maskContext.clip();
+  maskContext.globalCompositeOperation = 'source-over';
+  maskContext.fillStyle = 'rgba(48,137,255,.72)';
+  maskContext.fillRect(left, top, width, height);
   maskContext.restore();
   updateMaskStatus();
 }
@@ -426,6 +457,7 @@ $('file').addEventListener('change', async () => {
   redoStack = [];
   strokeSnapshot = null;
   $('allow-face-generation').checked = false;
+  $('allow-large-generation').checked = false;
   $('protect-face').checked = true;
   updateHistoryButtons();
   outputContext.clearRect(0, 0, IMAGE_SIZE, IMAGE_SIZE);
@@ -466,39 +498,43 @@ $('file').addEventListener('change', async () => {
 });
 
 maskCanvas.addEventListener('pointerdown', event => {
-  if (!hasImage() || running) return;
+  if (!hasImage() || running || activePointerId !== null) return;
   const point = pointerPosition(event);
   if (!pointInsideImage(point)) return;
   painting = true;
+  activePointerId = event.pointerId;
   strokeSnapshot = maskSnapshot();
   maskCanvas.setPointerCapture(event.pointerId);
   previousPoint = point;
-  paintLine(previousPoint, previousPoint);
+  if (tool !== 'rectangle') paintLine(previousPoint, previousPoint);
 });
 maskCanvas.addEventListener('pointermove', event => {
-  if (!painting) return;
+  if (!painting || event.pointerId !== activePointerId) return;
   const point = pointerPosition(event);
-  paintLine(previousPoint, point);
-  previousPoint = point;
+  if (tool === 'rectangle') {
+    maskContext.putImageData(strokeSnapshot, 0, 0);
+    paintRectangle(previousPoint, point);
+  } else {
+    paintLine(previousPoint, point);
+    previousPoint = point;
+  }
 });
 maskCanvas.addEventListener('pointerup', finishStroke);
 maskCanvas.addEventListener('pointercancel', cancelStroke);
 maskCanvas.addEventListener('lostpointercapture', finishStroke);
 
-$('paint').addEventListener('click', () => {
-  tool = 'paint';
-  $('paint').classList.add('active');
-  $('erase').classList.remove('active');
-  $('paint').setAttribute('aria-pressed', 'true');
-  $('erase').setAttribute('aria-pressed', 'false');
-});
-$('erase').addEventListener('click', () => {
-  tool = 'erase';
-  $('erase').classList.add('active');
-  $('paint').classList.remove('active');
-  $('erase').setAttribute('aria-pressed', 'true');
-  $('paint').setAttribute('aria-pressed', 'false');
-});
+function selectTool(nextTool) {
+  tool = nextTool;
+  for (const id of ['paint', 'erase', 'rectangle']) {
+    const active = id === tool;
+    $(id).classList.toggle('active', active);
+    $(id).setAttribute('aria-pressed', String(active));
+  }
+}
+
+$('paint').addEventListener('click', () => selectTool('paint'));
+$('erase').addEventListener('click', () => selectTool('erase'));
+$('rectangle').addEventListener('click', () => selectTool('rectangle'));
 $('clear-mask').addEventListener('click', () => {
   pushUndo(maskSnapshot());
   maskContext.clearRect(0, 0, IMAGE_SIZE, IMAGE_SIZE);
@@ -532,6 +568,11 @@ $('allow-face-generation').addEventListener('change', () => {
   invalidateResult('面部生成权限已修改，请重新生成。');
   if ($('allow-face-generation').checked) message('高风险面部生成已开启：结果可能改变身份、年龄、表情和五官。', 0);
   updateFaceZone();
+});
+$('allow-large-generation').addEventListener('change', () => {
+  invalidateResult('大范围生成权限已修改，请重新生成。');
+  if ($('allow-large-generation').checked)
+    message('高风险大范围生成已开启：模型仍固定输入 512×512，覆盖越大，原图细节损失越明显。', 0);
 });
 $('generated-strength').addEventListener('input', async () => {
   $('generated-strength-value').textContent = `${$('generated-strength').value}%`;
@@ -574,12 +615,12 @@ $('load').addEventListener('click', async () => {
   };
   try {
     await navigator.storage?.persist?.().catch(() => false);
-    const runtime = await loadModelBytes(runtimeUrl, { ...runtimeConfig, url: runtimeUrl }, {
-      cache: await openModelCache(runtimeConfig), signal: loadController.signal, requireCache: true,
-      onProgress: bytes => { received.set('runtime', bytes); updateOverall(); $('asset-status').textContent = `WASM：${mb(bytes)} / ${mb(runtimeConfig.bytes)} MB`; },
+    const runtime = await loadModelBytes(runtimeUrl, v2RuntimeConfig, {
+      cache: await openModelCache(v2RuntimeConfig), signal: loadController.signal, requireCache: true,
+      onProgress: bytes => { received.set('runtime', bytes); updateOverall(); $('asset-status').textContent = `WASM：${mb(bytes)} / ${mb(v2RuntimeConfig.bytes)} MB`; },
       onPhase: phase => { if (phase === 'verify') $('asset-status').textContent = '正在校验 WASM SHA-256'; },
     });
-    received.set('runtime', runtimeConfig.bytes);
+    received.set('runtime', v2RuntimeConfig.bytes);
     const loadedRuntimeBytes = runtime.bytes;
     ort.env.wasm.wasmBinary = loadedRuntimeBytes;
     $('model-status').textContent = '读取 3 个模型';
@@ -639,15 +680,24 @@ $('run').addEventListener('click', async () => {
     message(text, 0);
     return;
   }
-  if (coverage > 0.35) {
-    const text = '蒙版超过照片的 35%，整图式生成会显著改变身份和构图。请缩小蒙版并分批处理。';
+  if (coverage > 0.8) {
+    const text = '蒙版超过照片的 80%，局部补绘已接近整图重画，无法保留原照片结构。请缩小蒙版。';
+    setRunFeedback(text, true);
+    message(text, 0);
+    return;
+  }
+  if (coverage > 0.35 && !$('allow-large-generation').checked) {
+    const text = '蒙版超过照片的 35%。如确需处理，请勾选“允许大范围生成（高风险）”；否则请缩小蒙版。';
     setRunFeedback(text, true);
     message(text, 0);
     return;
   }
   let rois;
   try {
-    rois = planSourceRois(mask, IMAGE_SIZE, IMAGE_SIZE, viewRect, originalCanvas.width, originalCanvas.height, { maxRois: 4 });
+    rois = planSourceRois(mask, IMAGE_SIZE, IMAGE_SIZE, viewRect, originalCanvas.width, originalCanvas.height, {
+      maxRois: 8, maximumSide: $('allow-large-generation').checked ? 4096 : 2048,
+      context: $('allow-large-generation').checked ? 1.1 : 2.5,
+    });
   } catch (error) {
     setRunFeedback(error.message, true);
     message(error.message, 0);

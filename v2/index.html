@@ -13,9 +13,9 @@
   <section class="hero card">
     <p class="eyebrow">浏览器本地 · WebGPU</p>
     <h1>对严重损伤进行生成式局部补绘</h1>
-    <p>在照片上涂出划痕、折痕、霉斑或缺失区域。页面会在原始分辨率中规划最多四个局部区域，分别缩放到 512×512 推理后贴回原图；未编辑区域和最终导出尺寸保持不变。照片不会上传，输入、蒙版和结果均留在当前浏览器。</p>
+    <p>在照片上涂出划痕、折痕、霉斑或缺失区域。页面会在原始分辨率中规划最多八个局部区域，分别缩放到 512×512 推理后贴回原图；未编辑区域和最终导出尺寸保持不变。照片不会上传，输入、蒙版和结果均留在当前浏览器。</p>
     <div class="notice"><strong>首次需读取约 1.24 GB 三个模型及约 24 MB 运行组件。</strong>读取后校验 SHA-256 并尝试写入浏览器缓存。不同 WebGPU 设备的显存、速度和稳定性差异很大；本工具不以单一显卡型号作为兼容标准，也不会回退到 CPU 推理。</div>
-    <div class="warning"><strong>V2 生成已临时暂停。</strong>真实设备验收发现生成区域可能出现无效彩色噪声；在数值管线修复并通过回归验证前，页面不会继续加载模型或生成结果。</div>
+    <div id="generation-gate" class="warning"><strong>V2 生成已临时暂停。</strong>真实设备验收发现生成区域可能出现无效彩色噪声；在数值管线修复并通过回归验证前，正式页面不会加载模型或生成结果。可进入<a href="../v2-canary/">数值修复验证版</a>测试 ORT 1.27；验证版结果不得视为正式修复完成。</div>
     <div class="warning"><strong>这不是档案级真实复原。</strong>生成式局部补绘会猜测缺失内容；眼睛、鼻子、嘴和脸型可能由模型推测。默认启用面部保护，只有明确勾选高风险选项后才允许重绘中心面部。</div>
   </section>
 
@@ -29,11 +29,12 @@
   <section class="workspace card">
     <aside class="controls">
       <label class="upload">选择老照片<input id="file" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-      <div class="tool-row"><button id="paint" class="active" type="button" aria-pressed="true">画笔</button><button id="erase" type="button" aria-pressed="false">橡皮</button><button id="clear-mask" type="button">清空蒙版</button></div>
+      <div class="tool-row"><button id="paint" class="active" type="button" aria-pressed="true">画笔</button><button id="erase" type="button" aria-pressed="false">橡皮</button><button id="rectangle" type="button" aria-pressed="false">矩形选区</button><button id="clear-mask" type="button">清空蒙版</button></div>
       <div class="tool-row history-row"><button id="undo-mask" type="button" disabled>撤销蒙版</button><button id="redo-mask" type="button" disabled>重做蒙版</button></div>
-      <label>画笔大小 <output id="brush-value">28 px</output><input id="brush" type="range" min="8" max="120" step="4" value="28" /></label>
+      <label>画笔大小 <output id="brush-value">28 px</output><input id="brush" type="range" min="8" max="256" step="4" value="28" /></label>
       <label class="check"><span><input id="protect-face" type="checkbox" checked disabled /> 保护中心面部</span><small>始终保护；只有勾选下方高风险选项后才会关闭。</small></label>
       <label class="check danger"><span><input id="allow-face-generation" type="checkbox" /> 允许生成面部细节（高风险）</span><small>可能改变身份、年龄、表情和五官；仅在原始信息已完全缺失时尝试。</small></label>
+      <label class="check danger"><span><input id="allow-large-generation" type="checkbox" /> 允许大范围生成（高风险）</span><small>允许蒙版覆盖 35%–80% 的照片，并将单个 ROI 上限提高到 4096 原图像素、减少周边上下文；细节会因缩小到 512 而下降。</small></label>
       <label>生成融合强度 <output id="generated-strength-value">85%</output><input id="generated-strength" type="range" min="20" max="100" step="5" value="85" /></label>
       <label>采样质量 <output id="steps-value">19 次推理</output><input id="steps" type="range" min="8" max="24" step="4" value="20" /></label>
       <label>随机种子<input id="seed" type="number" min="0" max="2147483647" value="41" /></label>
@@ -57,8 +58,8 @@
   <section class="about card">
     <h2>建议工作流</h2>
     <ol><li>先只标记背景、衣物和明确划痕，避免一次覆盖太大范围。</li><li>比较不同种子；更干净不等于更真实。</li><li>如照片是已裁剪正脸，可下载后进入<a href="../quality/">保真人脸模式</a>，使用较低强度增强。</li></ol>
-    <p>局部补绘模型：Moebius ONNX；已归档的仓库许可文件标注 Apache-2.0，模型、VAE、转换产物和训练数据仍按独立项目保留来源证据。运行时：ONNX Runtime Web 1.21.0。模型无身份条件，不能用于身份核验、取证或证件真实性判断。</p>
-    <p class="legal-links"><a href="./notices/PROVENANCE.md">来源与限制</a> · <a href="./notices/SOURCE.json">固定来源</a> · <a href="./notices/moebius-onnx-512-fp32-v1.manifest.json">模型清单与 SHA-256</a> · <a href="./notices/MOEBIUS_ONNX_APACHE-2.0.txt">转换仓库许可证</a> · <a href="./notices/MOEBIUS_UPSTREAM_APACHE-2.0.txt">Moebius 上游许可证</a> · <a href="./notices/PIXELHACKER_APACHE-2.0.txt">VAE 上游许可证</a> · <a href="./notices/PLACES2_TERMS_DISCLOSURE.md">训练数据披露</a> · <a href="./notices/onnxruntime-LICENSE.txt">运行时许可证</a> · <a href="./notices/onnxruntime-ThirdPartyNotices.txt">运行时第三方声明</a></p>
+    <p>局部补绘模型：Moebius ONNX；已归档的仓库许可文件标注 Apache-2.0，模型、VAE、转换产物和训练数据仍按独立项目保留来源证据。V2 验证运行时：ONNX Runtime Web 1.27.0。模型无身份条件，不能用于身份核验、取证或证件真实性判断。</p>
+    <p class="legal-links"><a href="./notices/PROVENANCE.md">来源与限制</a> · <a href="./notices/SOURCE.json">固定来源</a> · <a href="./notices/moebius-onnx-512-fp32-v1.manifest.json">模型清单与 SHA-256</a> · <a href="./notices/MOEBIUS_ONNX_APACHE-2.0.txt">转换仓库许可证</a> · <a href="./notices/MOEBIUS_UPSTREAM_APACHE-2.0.txt">Moebius 上游许可证</a> · <a href="./notices/PIXELHACKER_APACHE-2.0.txt">VAE 上游许可证</a> · <a href="./notices/PLACES2_TERMS_DISCLOSURE.md">训练数据披露</a> · <a href="./notices/onnxruntime-LICENSE.txt">运行时 MIT 许可文本</a> · <a href="./notices/ORT_RUNTIME_PROVENANCE.md">运行时来源与未完成声明</a></p>
   </section>
 </main>
 <script type="module" src="./src/app.js"></script>

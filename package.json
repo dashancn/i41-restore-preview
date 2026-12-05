@@ -11,10 +11,12 @@
     "build:origin": "vite build --mode origin",
     "build:hybrid": "vite build --mode hybrid",
     "build:v2": "vite build --config vite.v2.config.js --mode hybrid",
+    "build:v2:canary": "vite build --config vite.v2-canary.config.js --mode hybrid",
     "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {
-    "onnxruntime-web": "1.21.0"
+    "onnxruntime-web": "1.21.0",
+    "onnxruntime-web-v2": "npm:onnxruntime-web@1.27.0"
   },
   "devDependencies": {
     "playwright-core": "1.51.1",

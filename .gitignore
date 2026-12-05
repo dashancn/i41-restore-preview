@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-origin/
 dist-v2/
+dist-v2-canary/
 .DS_Store
 *.log
 *.onnx

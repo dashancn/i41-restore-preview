@@ -19,7 +19,73 @@ import {
 } from '../v2/src/v2-engine.js';
 import { makeDDIM, ddimStep } from '../v2/src/ddim.js';
 import { inpaintModelConfigs, inpaintModelBytes } from '../v2/src/v2-models.js';
+import { v2RuntimeConfig } from '../v2/src/runtime-delivery.js';
+import {
+  UNET_PROBE_REFERENCE, assertUnetProbe, makeUnetProbeInputs, summarizeTensor, summarizeUnetProbe,
+} from '../v2/src/runtime-diagnostics.js';
 import { runSerialInpaint } from '../v2/src/workflow.js';
+
+test('V2 pins the upstream-locked ORT 1.27 native WebGPU runtime independently', async () => {
+  assert.deepEqual(v2RuntimeConfig, {
+    version: '1.27.0',
+    bytes: 24254953,
+    sha256: '7e83cd6cee77e478bc96a7e91b198144fb5e4126287daf1f9b54bb195ebcd55a',
+    url: 'https://models.i41.cn/runtime/ort-1.27.0-7e83cd6cee77.wasm',
+    encodedTransfer: true,
+    label: 'ORT 1.27 WebGPU 运行组件',
+  });
+  const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(packageJson.dependencies['onnxruntime-web-v2'], 'npm:onnxruntime-web@1.27.0');
+  assert.equal(packageJson.scripts['build:v2:canary'], 'vite build --config vite.v2-canary.config.js --mode hybrid');
+  const manifest = JSON.parse(await readFile(new URL('../v2/public/notices/moebius-onnx-512-fp32-v1.manifest.json', import.meta.url), 'utf8'));
+  const runtimeProvenance = await readFile(new URL('../v2/public/notices/ORT_RUNTIME_PROVENANCE.md', import.meta.url), 'utf8');
+  assert.deepEqual(manifest.runtime, {
+    package: 'onnxruntime-web',
+    version: '1.27.0',
+    npmTarball: 'https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.27.0.tgz',
+    npmIntegrity: 'sha512-ogDLsqIozHZwifPuN37OproAo0byX6t43/bP8GzeZWBWD6MOGExswFAx3up4NS/vvWBOg2u2PXomDt3rMmdQSg==',
+    wasmUrl: v2RuntimeConfig.url,
+    wasmBytes: v2RuntimeConfig.bytes,
+    wasmSha256: v2RuntimeConfig.sha256,
+    provenance: 'ORT_RUNTIME_PROVENANCE.md',
+  });
+  assert.match(runtimeProvenance, /onnxruntime-web@1\.27\.0/);
+  assert.match(runtimeProvenance, /sha512-ogDLsqIozHZwifPuN37OproAo0byX6t43\/bP8GzeZWBWD6MOGExswFAx3up4NS\/vvWBOg2u2PXomDt3rMmdQSg==/);
+  assert.match(runtimeProvenance, /不包含独立的 .*ThirdPartyNotices/);
+});
+
+test('V2 runtime diagnostics reject UNet shape, channel, batch and spatial corruption', () => {
+  assert.deepEqual(summarizeTensor(new Float32Array([-1, 0, 1])), {
+    length: 3, finite: 3, min: -1, max: 1, mean: 0, std: Math.sqrt(2 / 3),
+  });
+  const inputs = makeUnetProbeInputs();
+  assert.equal(inputs.latent.length, 2 * 9 * 64 * 64);
+  assert.deepEqual([...inputs.timesteps], [900n, 500n]);
+  assert.notEqual(inputs.latent[0], inputs.latent[9 * 64 * 64]);
+  assert.doesNotThrow(() => assertUnetProbe(structuredClone(UNET_PROBE_REFERENCE)));
+
+  const wrongShape = structuredClone(UNET_PROBE_REFERENCE);
+  wrongShape.dims = [2, 8, 64, 32];
+  assert.throws(() => assertUnetProbe(wrongShape), /输出形状异常/);
+
+  const nonFinite = structuredClone(UNET_PROBE_REFERENCE);
+  nonFinite.finite -= 1;
+  assert.throws(() => assertUnetProbe(nonFinite), /非有限数值/);
+
+  const channelSwap = structuredClone(UNET_PROBE_REFERENCE);
+  [channelSwap.channels[0], channelSwap.channels[1]] = [channelSwap.channels[1], channelSwap.channels[0]];
+  assert.throws(() => assertUnetProbe(channelSwap), /通道统计异常/);
+
+  const spatialShuffle = structuredClone(UNET_PROBE_REFERENCE);
+  spatialShuffle.signature[0] += 0.2;
+  assert.throws(() => assertUnetProbe(spatialShuffle), /空间签名异常/);
+
+  const synthetic = new Float32Array(2 * 4 * 64 * 64);
+  synthetic.fill(1);
+  const summary = summarizeUnetProbe(synthetic, [2, 4, 64, 64]);
+  assert.equal(summary.channels.length, 8);
+  assert.equal(summary.signature.length, UNET_PROBE_REFERENCE.signature.length);
+});
 
 test('V2 pins every reviewed Moebius ONNX artifact and its total cold download', () => {
   assert.deepEqual(inpaintModelConfigs.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256 })), [
@@ -224,6 +290,7 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   assert.doesNotMatch(html, /RTX 3060|Laptop 6GB/);
   assert.match(html, /不同 WebGPU 设备/);
   assert.match(html, /V2 生成已临时暂停/);
+  assert.match(html, /href="\.\.\/v2-canary\/"/);
   assert.match(html, /照片不会上传/);
   assert.match(html, /生成式局部补绘/);
   assert.match(html, /不是档案级真实复原/);
@@ -238,6 +305,9 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   assert.match(html, /id="redo-mask"/);
   assert.match(html, /id="paint"[^>]*aria-pressed="true"/);
   assert.match(html, /id="erase"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="rectangle"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="brush"[^>]*max="256"/);
+  assert.match(html, /id="allow-large-generation"/);
   assert.match(html, /id="mask"[^>]*role="img"[^>]*aria-label=/);
   assert.match(html, /原始分辨率/);
 });
@@ -252,6 +322,10 @@ test('V2 reports determinate progress before and during every heavy inference st
     percent: 23,
     text: '正在初始化生成模型 WebGPU 会话；首次编译可能需要较长时间…',
   });
+  assert.deepEqual(describeRunProgress({ stage: 'validate', role: 'unet' }), {
+    percent: 23.5,
+    text: '正在校验生成模型 WebGPU 数值；异常输出会被阻止…',
+  });
   assert.deepEqual(describeRunProgress({ stage: 'denoise', item: 1, totalItems: 2, step: 5, total: 10 }), {
     percent: 40.5,
     text: '区域 1/2：生成 5 / 10',
@@ -265,10 +339,18 @@ test('V2 reports determinate progress before and during every heavy inference st
 test('V2 app serializes heavy sessions and guards stale image and run results', async () => {
   const source = await readFile(new URL('../v2/src/app.js', import.meta.url), 'utf8');
   const pipelineSource = await readFile(new URL('../v2/src/pipeline.js', import.meta.url), 'utf8');
-  assert.match(source, /const GENERATION_ENABLED = false/);
+  assert.match(source, /from 'onnxruntime-web-v2\/webgpu'/);
+  assert.match(pipelineSource, /from 'onnxruntime-web-v2\/webgpu'/);
+  assert.match(source, /const GENERATION_ENABLED = import\.meta\.env\.VITE_V2_CANARY === '1'/);
+  assert.match(source, /v2RuntimeConfig\.url/);
   assert.match(source, /if \(!GENERATION_ENABLED\) \{[\s\S]*V2 生成已临时暂停/);
   assert.match(source, /const fileVersion = \+\+imageVersion[\s\S]*await image\.decode\(\)[\s\S]*fileVersion !== imageVersion/);
   assert.match(source, /const runVersion = \+\+runGeneration/);
+  assert.match(source, /tool === 'rectangle'/);
+  assert.match(source, /coverage > 0\.35 && !\$\('allow-large-generation'\)\.checked/);
+  assert.match(source, /coverage > 0\.8/);
+  assert.match(source, /maxRois: 8, maximumSide: \$\('allow-large-generation'\)\.checked \? 4096 : 2048,/);
+  assert.match(source, /context: \$\('allow-large-generation'\)\.checked \? 1\.1 : 2\.5/);
   assert.match(source, /await runPipeline\.runBatch\(/);
   assert.match(source, /runVersion !== runGeneration \|\| runImageVersion !== imageVersion/);
   assert.match(source, /allow-face-generation/);
@@ -283,19 +365,26 @@ test('V2 app serializes heavy sessions and guards stale image and run results', 
   assert.doesNotMatch(cancelHandler, /runGeneration/);
   assert.match(source, /signal\.throwIfAborted\(\)[\s\S]*setCancelable\(false\)[\s\S]*patches = stagedPatches/);
   assert.match(source, /finally[\s\S]*URL\.revokeObjectURL\(fileObjectUrl\)/);
+  assert.match(source, /let activePointerId = null/);
+  assert.match(source, /pointerdown[\s\S]*activePointerId !== null[\s\S]*activePointerId = event\.pointerId/);
+  assert.match(source, /pointermove[\s\S]*event\.pointerId !== activePointerId/);
+  assert.match(source, /function endPointerCapture\(\)[\s\S]*releasePointerCapture\(pointerId\)/);
   assert.match(source, /pointercancel[\s\S]*cancelStroke/);
   assert.match(source, /lostpointercapture[\s\S]*finishStroke/);
   assert.match(source, /function setBusy\(value\)[\s\S]*generated-strength'\)\.disabled = value[\s\S]*damage-suppression'\)\.disabled = value[\s\S]*download'\)\.disabled = value \|\| !outputBlob/);
   assert.match(source, /guidance: 2/);
   assert.match(source, /if \(loading \|\| running \|\| modelReady\) return/);
   assert.match(source, /addEventListener\('pageshow',[\s\S]*event\.persisted[\s\S]*modelReady = false/);
+  assert.match(pipelineSource, /const session = await ort\.InferenceSession\.create\(result\.bytes,[\s\S]*?\);\s*result = null;\s*try \{[\s\S]*verifyUnetSession/);
+  assert.match(pipelineSource, /const inputs = makeUnetProbeInputs\(\)/);
+  assert.match(pipelineSource, /assertUnetProbe\(summarizeUnetProbe\(probe\.noise\.data, probe\.noise\.dims\)\)/);
   assert.match(pipelineSource, /await new Promise\(resolve => setTimeout\(resolve, 0\)\);\s*signal\?\.throwIfAborted\(\)/);
   assert.match(source, /await localPipeline\.load\([\s\S]*loadController\.signal\.throwIfAborted\(\)[\s\S]*modelReady = true/);
   assert.doesNotMatch(source, /remaining < totalAssetBytes/);
-  assert.match(source, /function cancelStroke\(\)[\s\S]*restoreMask\(strokeSnapshot, false\)/);
+  assert.match(source, /function cancelStroke\(event\)[\s\S]*restoreMask\(strokeSnapshot, false\)/);
   const paintLineSource = source.match(/function paintLine\([\s\S]*?\n}\n\nfunction rawMask/)?.[0] || '';
   assert.doesNotMatch(paintLineSource, /invalidateResult/);
-  assert.match(source, /function finishStroke\(\)[\s\S]*invalidateResult\('蒙版已修改，请重新生成。'\)/);
+  assert.match(source, /function finishStroke\(event\)[\s\S]*invalidateResult\('蒙版已修改，请重新生成。'\)/);
   assert.match(source, /\$\('allow-face-generation'\)\.checked = false/);
   assert.match(source, /let loadGeneration = 0/);
   assert.match(source, /const loadVersion = \+\+loadGeneration;\s*const loadController = new AbortController\(\)/);
@@ -312,14 +401,18 @@ test('V2 app serializes heavy sessions and guards stale image and run results', 
 test('V2 has an independent no-weight nested build', async () => {
   const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const config = await readFile(new URL('../vite.v2.config.js', import.meta.url), 'utf8');
+  const gitignore = await readFile(new URL('../.gitignore', import.meta.url), 'utf8');
   const html = await readFile(new URL('../v2/index.html', import.meta.url), 'utf8');
   assert.match(packageJson.scripts['build:v2'], /vite build --config vite\.v2\.config\.js --mode hybrid/);
   assert.match(config, /root: 'v2'/);
   assert.match(config, /publicDir: 'public'/);
   assert.match(config, /outDir: '\.\.\/dist-v2'/);
+  assert.match(config, /'import\.meta\.env\.VITE_V2_CANARY': JSON\.stringify\('0'\)/);
+  assert.match(gitignore, /^dist-v2-canary\/$/m);
   assert.match(html, /\.\/notices\/SOURCE\.json/);
   assert.match(html, /\.\/notices\/moebius-onnx-512-fp32-v1\.manifest\.json/);
   assert.match(html, /\.\/notices\/MOEBIUS_UPSTREAM_APACHE-2\.0\.txt/);
   assert.match(html, /\.\/notices\/PIXELHACKER_APACHE-2\.0\.txt/);
-  assert.match(html, /\.\/notices\/onnxruntime-ThirdPartyNotices\.txt/);
+  assert.match(html, /\.\/notices\/ORT_RUNTIME_PROVENANCE\.md/);
+  assert.doesNotMatch(html, /\.\/notices\/onnxruntime-ThirdPartyNotices\.txt/);
 });
