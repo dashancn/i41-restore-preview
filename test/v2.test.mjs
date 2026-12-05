@@ -223,6 +223,7 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   assert.match(html, /约 1\.24 GB/);
   assert.doesNotMatch(html, /RTX 3060|Laptop 6GB/);
   assert.match(html, /不同 WebGPU 设备/);
+  assert.match(html, /V2 生成已临时暂停/);
   assert.match(html, /照片不会上传/);
   assert.match(html, /生成式局部补绘/);
   assert.match(html, /不是档案级真实复原/);
@@ -264,6 +265,8 @@ test('V2 reports determinate progress before and during every heavy inference st
 test('V2 app serializes heavy sessions and guards stale image and run results', async () => {
   const source = await readFile(new URL('../v2/src/app.js', import.meta.url), 'utf8');
   const pipelineSource = await readFile(new URL('../v2/src/pipeline.js', import.meta.url), 'utf8');
+  assert.match(source, /const GENERATION_ENABLED = false/);
+  assert.match(source, /if \(!GENERATION_ENABLED\) \{[\s\S]*V2 生成已临时暂停/);
   assert.match(source, /const fileVersion = \+\+imageVersion[\s\S]*await image\.decode\(\)[\s\S]*fileVersion !== imageVersion/);
   assert.match(source, /const runVersion = \+\+runGeneration/);
   assert.match(source, /await runPipeline\.runBatch\(/);

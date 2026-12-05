@@ -21,6 +21,7 @@ const originalCanvas = document.createElement('canvas');
 const originalContext = originalCanvas.getContext('2d', { willReadFrequently: true });
 const fullResultCanvas = document.createElement('canvas');
 const fullResultContext = fullResultCanvas.getContext('2d', { willReadFrequently: true });
+const GENERATION_ENABLED = false;
 const runtimeUrl = 'https://models.i41.cn/runtime/ort-1.21.0-0663b902fb39.wasm';
 const totalAssetBytes = runtimeConfig.bytes + inpaintModelBytes;
 
@@ -118,8 +119,8 @@ function cancelStroke() {
 function setBusy(value) {
   running = value;
   $('file').disabled = value;
-  $('load').disabled = value || loading || modelReady || !gpuReady;
-  $('run').disabled = value || !modelReady || !hasImage();
+  $('load').disabled = !GENERATION_ENABLED || value || loading || modelReady || !gpuReady;
+  $('run').disabled = !GENERATION_ENABLED || value || !modelReady || !hasImage();
   $('clear-mask').disabled = value;
   $('paint').disabled = value;
   $('erase').disabled = value;
@@ -135,6 +136,14 @@ function setBusy(value) {
 }
 
 async function detectGpu() {
+  if (!GENERATION_ENABLED) {
+    $('gpu-status').textContent = '生成暂停';
+    $('load').disabled = true;
+    $('run').disabled = true;
+    setRunFeedback('V2 生成已临时暂停：正在修复无效彩色噪声输出。', true);
+    message('V2 生成已临时暂停；修复并通过真实设备回归验证后才会重新开放。', 0);
+    return false;
+  }
   if (!navigator.gpu) {
     $('gpu-status').textContent = '不可用';
     $('load').disabled = true;
@@ -539,6 +548,10 @@ $('cancel').addEventListener('click', () => {
 });
 
 $('load').addEventListener('click', async () => {
+  if (!GENERATION_ENABLED) {
+    setRunFeedback('V2 生成已临时暂停：正在修复无效彩色噪声输出。', true);
+    return;
+  }
   if (loading || running || modelReady) return;
   if (!gpuReady) {
     message('没有可用 WebGPU，无法加载完整重制模型。', 0);
@@ -611,6 +624,10 @@ $('load').addEventListener('click', async () => {
 });
 
 $('run').addEventListener('click', async () => {
+  if (!GENERATION_ENABLED) {
+    setRunFeedback('V2 生成已临时暂停：正在修复无效彩色噪声输出。', true);
+    return;
+  }
   if (!pipeline || !modelReady || !hasImage() || running) return;
   const runVersion = ++runGeneration;
   const runImageVersion = imageVersion;
