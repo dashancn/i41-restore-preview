@@ -39,6 +39,7 @@
       <label class="check"><span><input id="damage-suppression" type="checkbox" /> 结果轻度去斑</span><small>只压制孤立点和短像素链，不处理大面积结构。</small></label>
       <button id="load" type="button" disabled>加载完整重制模型</button>
       <button id="run" type="button" disabled>生成蒙版区域</button>
+      <p id="run-feedback" class="run-feedback" aria-live="assertive">先在照片上用画笔涂出蓝色损伤蒙版。</p>
       <button id="cancel" type="button" class="cancel" hidden disabled>取消当前任务</button>
       <button id="download" type="button" disabled>下载原始尺寸 PNG</button>
       <progress id="progress" max="100" value="0"></progress>

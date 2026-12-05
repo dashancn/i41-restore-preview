@@ -58,6 +58,11 @@ const message = (text, progress) => {
   else if (progress !== undefined) $('progress').value = progress;
 };
 
+function setRunFeedback(text, isError = false) {
+  $('run-feedback').textContent = text;
+  $('run-feedback').classList.toggle('error', isError);
+}
+
 function setCancelable(value) {
   $('cancel').disabled = !value;
   $('cancel').hidden = !value;
@@ -282,6 +287,11 @@ function updateMaskStatus() {
   const raw = photoMaskCoverage(mask) * 100;
   const used = photoMaskCoverage(effective) * 100;
   $('mask-status').textContent = raw === used ? `${used.toFixed(1)}%` : `${used.toFixed(1)}%（保护前 ${raw.toFixed(1)}%）`;
+  if (!hasImage()) setRunFeedback('先选择照片，再用画笔涂出蓝色损伤蒙版。');
+  else if (raw < 0.01) setRunFeedback('尚未绘制蓝色蒙版：请直接在照片上拖动画笔标出损伤。', true);
+  else if (used < 0.01) setRunFeedback('蒙版全部位于面部保护区；请标记其他损伤，或明确开启高风险面部生成。', true);
+  else if (modelReady) setRunFeedback(`已标记 ${used.toFixed(1)}%，可以点击“生成蒙版区域”。`);
+  else setRunFeedback(`已标记 ${used.toFixed(1)}%；请先加载完整重制模型。`);
 }
 
 function featherMask(mask) {
@@ -571,6 +581,7 @@ $('load').addEventListener('click', async () => {
     modelReady = true;
     $('model-status').textContent = '缓存已校验';
     $('run').disabled = !hasImage();
+    updateMaskStatus();
     message('模型和运行组件已校验并缓存。开始生成时会逐阶段初始化 WebGPU，并在阶段间释放显存。', 100);
   } catch (error) {
     await localPipeline.release();
@@ -601,21 +612,27 @@ $('run').addEventListener('click', async () => {
   const mask = protectedMask();
   const coverage = photoMaskCoverage(mask);
   if (coverage < 0.0001) {
-    message('有效蒙版为空。请先涂出损伤；若损伤位于面部，请明确开启高风险面部生成。', 0);
+    const text = '有效蒙版为空。请直接在照片上拖动画笔涂出蓝色区域；若损伤位于面部，请明确开启高风险面部生成。';
+    setRunFeedback(text, true);
+    message(text, 0);
     return;
   }
   if (coverage > 0.35) {
-    message('蒙版超过照片的 35%，整图式生成会显著改变身份和构图。请缩小蒙版并分批处理。', 0);
+    const text = '蒙版超过照片的 35%，整图式生成会显著改变身份和构图。请缩小蒙版并分批处理。';
+    setRunFeedback(text, true);
+    message(text, 0);
     return;
   }
   let rois;
   try {
     rois = planSourceRois(mask, IMAGE_SIZE, IMAGE_SIZE, viewRect, originalCanvas.width, originalCanvas.height, { maxRois: 4 });
   } catch (error) {
+    setRunFeedback(error.message, true);
     message(error.message, 0);
     return;
   }
   if (!rois.length) {
+    setRunFeedback('没有找到可处理的蒙版区域。', true);
     message('没有找到可处理的蒙版区域。', 0);
     return;
   }
@@ -626,6 +643,7 @@ $('run').addEventListener('click', async () => {
   activeAbortController = runController;
   setCancelable(true);
   $('model-status').textContent = '正在生成';
+  setRunFeedback('生成任务已启动，请等待当前阶段完成。');
   message(`已规划 ${rois.length} 个原图局部区域，正在编码…`, null);
   const started = performance.now();
   const stagedPatches = [];
@@ -661,10 +679,13 @@ $('run').addEventListener('click', async () => {
     if (runVersion !== runGeneration || runImageVersion !== imageVersion) return;
     const elapsed = performance.now() - started;
     $('timing').textContent = `${(elapsed / 1000).toFixed(1)} 秒`;
+    setRunFeedback('局部重制完成；可调整融合强度或下载原始尺寸 PNG。');
     message(`局部重制完成：保留 ${originalCanvas.width} × ${originalCanvas.height} 原始尺寸，处理 ${rois.length} 个区域。`, 100);
   } catch (error) {
     if (runVersion !== runGeneration || runImageVersion !== imageVersion) return;
-    message(error?.name === 'AbortError' ? '生成已取消，未提交任何部分结果。' : `生成失败：${error.message}`, 0);
+    const text = error?.name === 'AbortError' ? '生成已取消，未提交任何部分结果。' : `生成失败：${error.message}`;
+    setRunFeedback(text, true);
+    message(text, 0);
   } finally {
     if (runVersion === runGeneration && runImageVersion === imageVersion) {
       if (activeAbortController === runController) activeAbortController = null;

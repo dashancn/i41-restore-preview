@@ -229,6 +229,7 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   assert.match(html, /眼睛、鼻子、嘴和脸型可能由模型推测/);
   assert.match(html, /id="generated-strength"[^>]*value="85"/);
   assert.match(html, /id="steps"[^>]*value="20"/);
+  assert.match(html, /id="run"[^>]*>生成蒙版区域<\/button>\s*<p id="run-feedback"[^>]*aria-live="assertive"/);
   assert.match(html, /id="cancel"/);
   assert.match(html, /id="undo-mask"/);
   assert.match(html, /id="redo-mask"/);
