@@ -21,13 +21,20 @@
     "PIXELHACKER_HF_MODEL_CARD_MIT.md",
     "PLACES2_TERMS_DISCLOSURE.md",
     "onnxruntime-LICENSE.txt",
-    "onnxruntime-ThirdPartyNotices.txt"
+    "ORT_RUNTIME_PROVENANCE.md"
   ],
+  "runtimeEvidence": {
+    "package": "onnxruntime-web@1.27.0",
+    "npmIntegrity": "sha512-ogDLsqIozHZwifPuN37OproAo0byX6t43/bP8GzeZWBWD6MOGExswFAx3up4NS/vvWBOg2u2PXomDt3rMmdQSg==",
+    "provenance": "ORT_RUNTIME_PROVENANCE.md",
+    "exactThirdPartyNoticesVerified": false
+  },
   "licenseNote": "The reviewed ONNX repository and GitHub upstream license files state Apache-2.0, while the upstream Hugging Face model cards state MIT. The ft_places2 checkpoint and PixelHacker VAE revisions are pinned above. Places2 image-data terms restrict dataset use; this engineering record does not assert whether those terms apply to separately released weights or provide a legal opinion.",
   "verifiedHere": {
     "localBytesAndSha256": true,
-    "nodeWasmEncoderSession": true,
-    "webgpuOnTargetWindowsRtx3060": false,
+    "nodeWasmOrt127VaeRoundTrip": true,
+    "nodeWasmOrt127UnetProbe": true,
+    "webgpuDeviceMatrix": false,
     "identityFaithfulReconstruction": false
   }
 }
