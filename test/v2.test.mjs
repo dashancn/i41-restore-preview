@@ -339,7 +339,10 @@ test('V2 reports determinate progress before and during every heavy inference st
 test('V2 app serializes heavy sessions and guards stale image and run results', async () => {
   const source = await readFile(new URL('../v2/src/app.js', import.meta.url), 'utf8');
   const pipelineSource = await readFile(new URL('../v2/src/pipeline.js', import.meta.url), 'utf8');
-  assert.match(source, /from 'onnxruntime-web-v2\/webgpu'/);
+  assert.doesNotMatch(source, /^import .*onnxruntime-web-v2\/webgpu/m);
+  assert.doesNotMatch(source, /^import .*\.\/pipeline\.js/m);
+  assert.match(source, /createRetryableLoader\(async \(\) => \{[\s\S]*Promise\.all\(\[\s*import\('onnxruntime-web-v2\/webgpu'\),\s*import\('\.\/pipeline\.js'\)/);
+  assert.match(source, /await ensureInferenceModules\(loadController\.signal\)[\s\S]*new InpaintPipeline\(\)/);
   assert.match(pipelineSource, /from 'onnxruntime-web-v2\/webgpu'/);
   assert.match(source, /const GENERATION_ENABLED = import\.meta\.env\.VITE_V2_CANARY === '1'/);
   assert.match(source, /v2RuntimeConfig\.url/);

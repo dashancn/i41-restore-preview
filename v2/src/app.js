@@ -1,7 +1,5 @@
-import * as ort from 'onnxruntime-web-v2/webgpu';
 import { suppressPhotoDamage, validateImageDimensions } from '../../src/engine.js';
 import { loadModelBytes, openModelCache } from '../../src/model-delivery.js';
-import { InpaintPipeline } from './pipeline.js';
 import {
   IMAGE_SIZE, applyFaceProtection, composeRoiPixels, fitPreviewRect, inwardFeatherMask, maskCanvasToBinary,
   planSourceRois, shouldProtectFace, sourceRoiToView, validateV2SourceDimensions,
@@ -9,6 +7,7 @@ import {
 import { inpaintModelBytes } from './v2-models.js';
 import { describeRunProgress } from './run-progress.js';
 import { v2RuntimeConfig } from './runtime-delivery.js';
+import { createRetryableLoader } from './retryable-loader.js';
 
 const $ = id => document.getElementById(id);
 const inputCanvas = $('input');
@@ -24,10 +23,6 @@ const fullResultContext = fullResultCanvas.getContext('2d', { willReadFrequently
 const GENERATION_ENABLED = import.meta.env.VITE_V2_CANARY === '1';
 const runtimeUrl = v2RuntimeConfig.url;
 const totalAssetBytes = v2RuntimeConfig.bytes + inpaintModelBytes;
-
-ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-ort.env.wasm.proxy = false;
-ort.env.wasm.simd = true;
 
 let selectedFile = null;
 let objectUrl = null;
@@ -52,6 +47,8 @@ let running = false;
 let gpuReady = false;
 let activeAbortController = null;
 let runtimeBytes = null;
+let ort = null;
+let InpaintPipeline = null;
 
 const mb = bytes => (bytes / 1_000_000).toFixed(1);
 const hasImage = () => originalCanvas.width > 0 && originalCanvas.height > 0;
@@ -69,6 +66,19 @@ function setRunFeedback(text, isError = false) {
 function allowUiPaint() {
   return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
+
+const ensureInferenceModules = createRetryableLoader(async () => {
+  const [ortModule, pipelineModule] = await Promise.all([
+    import('onnxruntime-web-v2/webgpu'),
+    import('./pipeline.js'),
+  ]);
+  ort = ortModule;
+  InpaintPipeline = pipelineModule.InpaintPipeline;
+  ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  ort.env.wasm.proxy = false;
+  ort.env.wasm.simd = true;
+  return { ort, InpaintPipeline };
+});
 
 function setCancelable(value) {
   $('cancel').disabled = !value;
@@ -601,7 +611,7 @@ $('load').addEventListener('click', async () => {
   loading = true;
   const loadVersion = ++loadGeneration;
   const loadController = new AbortController();
-  const localPipeline = new InpaintPipeline();
+  let localPipeline = null;
   activeAbortController = loadController;
   setCancelable(true);
   $('load').disabled = true;
@@ -614,6 +624,10 @@ $('load').addEventListener('click', async () => {
     $('progress').value = total / totalAssetBytes * 100;
   };
   try {
+    $('model-status').textContent = '加载推理组件';
+    $('asset-status').textContent = '正在按需加载 WebGPU 推理代码';
+    await ensureInferenceModules(loadController.signal);
+    localPipeline = new InpaintPipeline();
     await navigator.storage?.persist?.().catch(() => false);
     const runtime = await loadModelBytes(runtimeUrl, v2RuntimeConfig, {
       cache: await openModelCache(v2RuntimeConfig), signal: loadController.signal, requireCache: true,
@@ -643,7 +657,7 @@ $('load').addEventListener('click', async () => {
     updateMaskStatus();
     message('模型和运行组件已校验并缓存。开始生成时会逐阶段初始化 WebGPU，并在阶段间释放显存。', 100);
   } catch (error) {
-    await localPipeline.release();
+    await localPipeline?.release();
     if (loadVersion !== loadGeneration) return;
     pipeline = null;
     modelReady = false;
@@ -652,7 +666,7 @@ $('load').addEventListener('click', async () => {
   } finally {
     if (loadVersion === loadGeneration) {
       if (!modelReady) {
-        ort.env.wasm.wasmBinary = undefined;
+        if (ort) ort.env.wasm.wasmBinary = undefined;
         runtimeBytes = null;
       }
       if (activeAbortController === loadController) activeAbortController = null;
@@ -788,7 +802,7 @@ addEventListener('pageshow', event => {
   pipeline = null;
   modelReady = false;
   runtimeBytes = null;
-  ort.env.wasm.wasmBinary = undefined;
+  if (ort) ort.env.wasm.wasmBinary = undefined;
   loading = false;
   running = false;
   activeAbortController = null;
