@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="robots" content="noindex,nofollow" />
   <title>i41 老照片完整重制实验</title>
-  <script type="module" crossorigin src="./assets/index-BjIUlEcf.js"></script>
+  <script type="module" crossorigin src="./assets/index-BnBhphF0.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-WSV8CFSJ.css">
 </head>
 <body>
@@ -16,6 +16,7 @@
     <h1>对严重损伤进行生成式局部补绘</h1>
     <p>在照片上涂出划痕、折痕、霉斑或缺失区域。页面会在原始分辨率中规划最多四个局部区域，分别缩放到 512×512 推理后贴回原图；未编辑区域和最终导出尺寸保持不变。照片不会上传，输入、蒙版和结果均留在当前浏览器。</p>
     <div class="notice"><strong>首次需读取约 1.24 GB 三个模型及约 24 MB 运行组件。</strong>读取后校验 SHA-256 并尝试写入浏览器缓存。不同 WebGPU 设备的显存、速度和稳定性差异很大；本工具不以单一显卡型号作为兼容标准，也不会回退到 CPU 推理。</div>
+    <div class="warning"><strong>V2 生成已临时暂停。</strong>真实设备验收发现生成区域可能出现无效彩色噪声；在数值管线修复并通过回归验证前，页面不会继续加载模型或生成结果。</div>
     <div class="warning"><strong>这不是档案级真实复原。</strong>生成式局部补绘会猜测缺失内容；眼睛、鼻子、嘴和脸型可能由模型推测。默认启用面部保护，只有明确勾选高风险选项后才允许重绘中心面部。</div>
   </section>
 
