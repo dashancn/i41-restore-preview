@@ -8,6 +8,7 @@ import {
   planSourceRois, shouldProtectFace, sourceRoiToView, validateV2SourceDimensions,
 } from './v2-engine.js';
 import { inpaintModelBytes } from './v2-models.js';
+import { describeRunProgress } from './run-progress.js';
 
 const $ = id => document.getElementById(id);
 const inputCanvas = $('input');
@@ -61,6 +62,10 @@ const message = (text, progress) => {
 function setRunFeedback(text, isError = false) {
   $('run-feedback').textContent = text;
   $('run-feedback').classList.toggle('error', isError);
+}
+
+function allowUiPaint() {
+  return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
 function setCancelable(value) {
@@ -529,8 +534,8 @@ $('damage-suppression').addEventListener('change', async () => {
 $('cancel').addEventListener('click', () => {
   if (!activeAbortController) return;
   activeAbortController.abort(new DOMException('用户取消', 'AbortError'));
-  runGeneration += 1;
-  message('正在安全取消；当前 GPU 调用结束后会停止。', null);
+  setRunFeedback('正在安全取消；当前 GPU 调用结束后会停止。');
+  message('正在安全取消；当前 GPU 调用结束后会停止。');
 });
 
 $('load').addEventListener('click', async () => {
@@ -643,30 +648,26 @@ $('run').addEventListener('click', async () => {
   activeAbortController = runController;
   setCancelable(true);
   $('model-status').textContent = '正在生成';
+  $('run').textContent = '正在生成…';
   setRunFeedback('生成任务已启动，请等待当前阶段完成。');
-  message(`已规划 ${rois.length} 个原图局部区域，正在编码…`, null);
+  message(`已规划 ${rois.length} 个原图局部区域，正在准备图像编码器…`, 1);
   const started = performance.now();
   const stagedPatches = [];
-  const effectiveMaskCanvas = maskArrayCanvas(mask);
-  const jobs = rois.map(roi => {
-    const maskCropCanvas = roiMaskCanvas(effectiveMaskCanvas, roi);
-    return { roi, imageCanvas: roiImageCanvas(originalCanvas, roi), mask: maskCanvasToBinary(maskCropCanvas) };
-  });
   try {
+    await allowUiPaint();
+    runController.signal.throwIfAborted();
+    const effectiveMaskCanvas = maskArrayCanvas(mask);
+    const jobs = rois.map(roi => {
+      const maskCropCanvas = roiMaskCanvas(effectiveMaskCanvas, roi);
+      return { roi, imageCanvas: roiImageCanvas(originalCanvas, roi), mask: maskCanvasToBinary(maskCropCanvas) };
+    });
     const results = await runPipeline.runBatch(jobs, {
       steps: Number($('steps').value), guidance: 2, seed: Number($('seed').value),
       signal: runController.signal,
-      onProgress: ({ stage, role, item = 1, totalItems = rois.length, step, total }) => {
-        const prefix = `区域 ${item}/${totalItems}`;
-        if (stage === 'prepare') {
-          const label = { encoder: '图像编码器', unet: '生成模型', decoder: '图像解码器' }[role] || role;
-          message(`正在校验并初始化${label}…`, null);
-        } else if (stage === 'encode') message(`${prefix}：编码输入…`, null);
-        else if (stage === 'denoise') {
-          const overall = ((item - 1) + step / total) / totalItems * 100;
-          $('progress').value = overall;
-          message(`${prefix}：生成 ${step} / ${total}`, overall);
-        } else if (stage === 'decode') message(`${prefix}：解码生成结果…`, null);
+      onProgress: event => {
+        const state = describeRunProgress(event);
+        setRunFeedback(state.text);
+        message(state.text, state.percent);
       },
     });
     runController.signal.throwIfAborted();
@@ -691,6 +692,7 @@ $('run').addEventListener('click', async () => {
       if (activeAbortController === runController) activeAbortController = null;
       setCancelable(false);
       $('model-status').textContent = '缓存可重用（阶段任务已结束）';
+      $('run').textContent = '生成蒙版区域';
       setBusy(false);
     }
   }

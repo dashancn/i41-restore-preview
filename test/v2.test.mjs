@@ -221,6 +221,8 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   const html = await readFile(new URL('../v2/index.html', import.meta.url), 'utf8');
   assert.match(html, /完整重制实验/);
   assert.match(html, /约 1\.24 GB/);
+  assert.doesNotMatch(html, /RTX 3060|Laptop 6GB/);
+  assert.match(html, /不同 WebGPU 设备/);
   assert.match(html, /照片不会上传/);
   assert.match(html, /生成式局部补绘/);
   assert.match(html, /不是档案级真实复原/);
@@ -239,6 +241,26 @@ test('V2 page clearly limits the generative workflow and keeps face protection e
   assert.match(html, /原始分辨率/);
 });
 
+test('V2 reports determinate progress before and during every heavy inference stage', async () => {
+  const { describeRunProgress } = await import('../v2/src/run-progress.js');
+  assert.deepEqual(describeRunProgress({ stage: 'prepare', role: 'encoder', phase: 'read', bytes: 50, config: { bytes: 100 } }), {
+    percent: 5,
+    text: '正在读取图像编码器缓存：50.0%',
+  });
+  assert.deepEqual(describeRunProgress({ stage: 'initialize', role: 'unet' }), {
+    percent: 23,
+    text: '正在初始化生成模型 WebGPU 会话；首次编译可能需要较长时间…',
+  });
+  assert.deepEqual(describeRunProgress({ stage: 'denoise', item: 1, totalItems: 2, step: 5, total: 10 }), {
+    percent: 40.5,
+    text: '区域 1/2：生成 5 / 10',
+  });
+  assert.deepEqual(describeRunProgress({ stage: 'decode', item: 2, totalItems: 2 }), {
+    percent: 99,
+    text: '区域 2/2：解码生成结果…',
+  });
+});
+
 test('V2 app serializes heavy sessions and guards stale image and run results', async () => {
   const source = await readFile(new URL('../v2/src/app.js', import.meta.url), 'utf8');
   const pipelineSource = await readFile(new URL('../v2/src/pipeline.js', import.meta.url), 'utf8');
@@ -253,6 +275,9 @@ test('V2 app serializes heavy sessions and guards stale image and run results', 
   assert.doesNotMatch(source, /await pipeline\.run\(/);
   assert.match(source, /originalCanvas\.width = image\.naturalWidth/);
   assert.match(source, /activeAbortController\.abort/);
+  const cancelHandler = source.match(/\$\('cancel'\)\.addEventListener\('click',[\s\S]*?\n\}\);/)?.[0] || '';
+  assert.match(cancelHandler, /activeAbortController\.abort/);
+  assert.doesNotMatch(cancelHandler, /runGeneration/);
   assert.match(source, /signal\.throwIfAborted\(\)[\s\S]*setCancelable\(false\)[\s\S]*patches = stagedPatches/);
   assert.match(source, /finally[\s\S]*URL\.revokeObjectURL\(fileObjectUrl\)/);
   assert.match(source, /pointercancel[\s\S]*cancelStroke/);
@@ -275,6 +300,7 @@ test('V2 app serializes heavy sessions and guards stale image and run results', 
   assert.match(source, /finally \{\s*if \(loadVersion === loadGeneration\)/);
   assert.match(source, /addEventListener\('pagehide',[\s\S]*loadGeneration \+= 1/);
   assert.match(source, /const runPipeline = pipeline;\s*const runController = new AbortController\(\)/);
+  assert.match(source, /setRunFeedback\('生成任务已启动[\s\S]*try \{\s*await allowUiPaint\(\);[\s\S]*await runPipeline\.runBatch\(/);
   assert.match(source, /await runPipeline\.runBatch\([\s\S]*signal: runController\.signal/);
   assert.match(source, /await renderPreview\(\);\s*if \(runVersion !== runGeneration \|\| runImageVersion !== imageVersion\) return/);
   assert.match(source, /finally \{\s*if \(runVersion === runGeneration/);

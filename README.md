@@ -47,7 +47,7 @@ npm exec -- vite preview --host 127.0.0.1 --base=/i41-restore-preview/
 - `moebius-vae-encoder-512-fp32-v1-b8b81d41e757.onnx`: 136,757,093 bytes, SHA-256 `b8b81d41e757222a0707665ba9d826703987855e5bed056036b90b988968042f`
 - `moebius-vae-decoder-512-fp32-v1-d90ef0b7f6c8.onnx`: 198,078,671 bytes, SHA-256 `d90ef0b7f6c8c8b7234459c8b449d70be0033bf1576c842e8b9991baf3934280`
 
-总计 1,241,534,740 bytes。页面保留原始分辨率真源，最多规划四个 512×512 局部 ROI，并用透明蒙版贴回原尺寸 PNG；默认保护中心面部。编码器、UNet 和解码器按阶段依次创建和释放，避免三个重型 WebGPU session 同时驻留。该模型没有身份条件，结果可能改变五官、衣物和背景，不能声称为档案级真实还原。目标 Windows RTX 3060 Laptop 6GB 的 WebGPU 峰值显存、速度与稳定性仍必须在真实设备上验收。固定来源、许可证快照和模型清单位于 `v2/public/notices/`。
+总计 1,241,534,740 bytes。页面保留原始分辨率真源，最多规划四个 512×512 局部 ROI，并用透明蒙版贴回原尺寸 PNG；默认保护中心面部。编码器、UNet 和解码器按阶段依次创建和释放，避免三个重型 WebGPU session 同时驻留。该模型没有身份条件，结果可能改变五官、衣物和背景，不能声称为档案级真实还原。不同 WebGPU 设备的峰值显存、速度与稳定性必须分别在实际目标浏览器和硬件上验收，不以单一显卡型号作为兼容标准。固定来源、许可证快照和模型清单位于 `v2/public/notices/`。
 
 ## License
 

@@ -51,11 +51,16 @@ export class InpaintPipeline {
       onProgress: bytes => onProgress?.({ stage: 'prepare', role, config, phase: 'read', bytes }),
     });
     signal?.throwIfAborted();
+    onProgress?.({ stage: 'initialize', role, config });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    signal?.throwIfAborted();
     const session = await ort.InferenceSession.create(result.bytes, {
       executionProviders: ['webgpu'],
       graphOptimizationLevel: 'all',
       preferredOutputLocation: 'cpu',
     });
+    signal?.throwIfAborted();
+    onProgress?.({ stage: 'initialized', role, config });
     result = null;
     return { role, session };
   }
@@ -66,9 +71,9 @@ export class InpaintPipeline {
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 
-  async encode(wrapper, item, index, signal, onProgress) {
+  async encode(wrapper, item, index, totalItems, signal, onProgress) {
     signal?.throwIfAborted();
-    onProgress?.({ stage: 'encode', item: index + 1 });
+    onProgress?.({ stage: 'encode', item: index + 1, totalItems });
     const image = canvasToChw(item.imageCanvas);
     const output = await wrapper.session.run({ image: new ort.Tensor('float32', makeMaskedChw(image, item.mask), [1, 3, IMAGE_SIZE, IMAGE_SIZE]) });
     signal?.throwIfAborted();
@@ -125,9 +130,9 @@ export class InpaintPipeline {
     return { ...item, latent, maskedLatent: undefined, latentMask: undefined };
   }
 
-  async decode(wrapper, item, index, signal, onProgress) {
+  async decode(wrapper, item, index, totalItems, signal, onProgress) {
     signal?.throwIfAborted();
-    onProgress?.({ stage: 'decode', item: index + 1 });
+    onProgress?.({ stage: 'decode', item: index + 1, totalItems });
     const values = new Float32Array(item.latent.length);
     for (let value = 0; value < item.latent.length; value += 1) values[value] = item.latent[value] / SCALE;
     const output = await wrapper.session.run({ latent: new ort.Tensor('float32', values, [1, 4, LATENT_SIZE, LATENT_SIZE]) });
@@ -144,9 +149,9 @@ export class InpaintPipeline {
       signal,
       acquire: role => this.acquire(role, signal, onProgress),
       release: wrapper => this.releaseSession(wrapper),
-      encode: (wrapper, item, index) => this.encode(wrapper, item, index, signal, onProgress),
+      encode: (wrapper, item, index) => this.encode(wrapper, item, index, items.length, signal, onProgress),
       denoise: (wrapper, item, index) => this.denoise(wrapper, item, index, { steps, guidance, seed, signal, onProgress, total: items.length }),
-      decode: (wrapper, item, index) => this.decode(wrapper, item, index, signal, onProgress),
+      decode: (wrapper, item, index) => this.decode(wrapper, item, index, items.length, signal, onProgress),
     });
   }
 
