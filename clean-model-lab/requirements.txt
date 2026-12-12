@@ -1,0 +1,2 @@
+# Data/manifest/degradation pilot only. Training dependencies are intentionally not pinned yet.
+Pillow==13.0.0

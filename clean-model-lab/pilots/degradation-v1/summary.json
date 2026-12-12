@@ -1,0 +1,9 @@
+{
+  "clean_png_sha256": "14508489cd6688b1b710a294a7ec05117f94c8b45197179e1934efd236cb8a02",
+  "damaged_png_sha256": "9ac5f5d930eddd2337bd66b006eace901d27f07056a9305ba62e4e0aaa4ca9d1",
+  "generator": "i41-procedural-old-photo-v1",
+  "mask_png_sha256": "562fe0937898cd8a6fe38fccc6c61e5b85a86a5a03cbb5f55d21639a084760d1",
+  "preview_png_sha256": "c8f7d56ff6f88154f0acbb5b743b74b430f4bad3b345c252bf6a89d824874769",
+  "recipe_sha256": "884fbcbe7a71f2dd4c3ad9ff06efacb8c3eee2dddb1be6e2143887cba744c9f1",
+  "source_pixel_sha256": "b2efab84f69631b5ec7f69b38a42769603d9df5843ff12ed3dcf18ebb5a43d11"
+}

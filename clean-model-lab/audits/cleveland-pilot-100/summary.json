@@ -1,0 +1,9 @@
+{
+  "accepted_count": 100,
+  "evidence_count": 100,
+  "evidence_sha256": "d272b8f12e81308df8f20dfec9b3895095bce0cce6ea34d6e1fc71ca7c1f937b",
+  "generated_at_utc": "2026-12-12T14:12:54Z",
+  "manifest_sha256": "2c6af862de05532296f3657fb90ea08470513d67643085e9bb6ba36d9604b33a",
+  "rejected_count": 0,
+  "rejected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

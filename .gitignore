@@ -7,3 +7,8 @@ dist-codeformer-lab/
 .DS_Store
 *.log
 *.onnx
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

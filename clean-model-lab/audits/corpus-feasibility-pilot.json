@@ -1,0 +1,51 @@
+{
+  "cleveland": {
+    "official_endpoint": "https://openaccess-api.clevelandart.org/api/artworks/?cc0=1&has_image=1&department=Photography&type=Photograph&limit=1&skip=0",
+    "persisted_pilot": {
+      "accepted_count": 100,
+      "bundle": "clean-model-lab/audits/cleveland-pilot-100",
+      "evidence_count": 100,
+      "evidence_sha256": "d272b8f12e81308df8f20dfec9b3895095bce0cce6ea34d6e1fc71ca7c1f937b",
+      "manifest_sha256": "2c6af862de05532296f3657fb90ea08470513d67643085e9bb6ba36d9604b33a",
+      "rejected_count": 0,
+      "rejected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "required_item_gates": [
+      "share_license_status == CC0",
+      "department == Photography",
+      "type == Photograph",
+      "asset URL is HTTPS on openaccess-cdn.clevelandart.org"
+    ],
+    "server_reported_total": 1012
+  },
+  "decision": "conditional-go-to-broader-metadata-pilot",
+  "decision_basis": "The official APIs and two independently hashed evidence bundles prove that strictly gated eligible photographs exist. Cleveland reports 1,012 matching records. The Met reports 27,073 Photography-department records with images, but only 17 of its ordered first 100 records passed every local item-level gate. This is enough to continue adapters and content-curation research, not enough to claim a 10,000-image cleared corpus or begin training.",
+  "generated_at_utc": "2026-12-12T14:12:54Z",
+  "limitations": [
+    "The Met first-page sample is ordered and is not a statistically random estimate.",
+    "No image bytes were downloaded, decoded, deduplicated, or content-reviewed.",
+    "Every accepted record remains human_review_status=pending and is blocked from training.",
+    "CC0/public-domain status does not clear privacy, publicity, trademark, cultural-sensitivity, medical, crime-scene, religious, Indigenous, or endorsement risk.",
+    "Smithsonian, Art Institute of Chicago, Paris Musées, Rijksmuseum, and other candidate institutions still require source-specific adapters and immutable evidence pilots."
+  ],
+  "met": {
+    "official_endpoint": "https://collectionapi.metmuseum.org/public/collection/v1.1/search?departmentId=19&hasImages=true&limit=100&offset=0",
+    "persisted_pilot": {
+      "accepted_count": 17,
+      "bundle": "clean-model-lab/audits/met-pilot-100",
+      "evidence_count": 100,
+      "evidence_sha256": "09efb71942dc3aa2ef7c532fafa55a208cfc759bd0d856c284b7dd1fa8566f9f",
+      "manifest_sha256": "ef33e2cb124a6de79d3e304201c60c8fe56761e7e3724c42673cfe35493e135a",
+      "rejected_count": 83,
+      "rejected_sha256": "398b0bff04fe4d181a7a7568edae79954c06524a8f89363e8f208ab883d59940"
+    },
+    "required_item_gates": [
+      "isPublicDomain == true",
+      "department == Photographs",
+      "objectName == Photograph",
+      "primaryImage is HTTPS on images.metmuseum.org/CRDImages/"
+    ],
+    "server_reported_photography_department_with_images": 27073
+  },
+  "purpose": "Metadata-only corpus feasibility pilot; no training images downloaded."
+}
