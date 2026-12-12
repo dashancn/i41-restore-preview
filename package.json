@@ -7,16 +7,21 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",
+    "test:codeformer-browser": "node test/codeformer-browser.mjs",
+    "test:codeformer-browser-lifecycle": "node test/codeformer-browser-lifecycle.mjs",
+    "test:codeformer-wasm-parity": "node test/codeformer-wasm-parity.mjs",
     "build": "vite build",
     "build:origin": "vite build --mode origin",
     "build:hybrid": "vite build --mode hybrid",
     "build:v2": "vite build --config vite.v2.config.js --mode hybrid",
     "build:v2:canary": "vite build --config vite.v2-canary.config.js --mode hybrid",
+    "build:codeformer-lab": "vite build --config vite.codeformer-lab.config.js",
     "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {
     "onnxruntime-web": "1.21.0",
-    "onnxruntime-web-v2": "npm:onnxruntime-web@1.27.0"
+    "onnxruntime-web-v2": "npm:onnxruntime-web@1.27.0",
+    "onnxruntime-web-codeformer": "npm:onnxruntime-web@1.29.0"
   },
   "devDependencies": {
     "playwright-core": "1.51.1",

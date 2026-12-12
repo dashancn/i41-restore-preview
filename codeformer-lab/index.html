@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="CodeFormer 浏览器端人脸增强非商业研究预览。照片只在本机处理。">
+  <title>CodeFormer 人脸增强实验｜i41</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237c5cff'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='34' fill='white'%3Ei%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="../">i41 实验室</a>
+    <span class="tag">非商业研究预览</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">浏览器端 · WebGPU · 不上传照片</p>
+      <h1>CodeFormer 人脸增强实验</h1>
+      <p class="lead">自动检测照片中的人脸，在本机运行 CodeFormer。它是<strong>生成式人脸增强</strong>：眼睛、嘴、皮肤和头发细节可能由模型推测，不代表真实历史细节。</p>
+      <div class="boundary">
+        <strong>能力边界：</strong>只处理检测到且尺寸足够的人脸；不修复背景、服装、划痕、折痕、缺损或褪色，也不等同于整张旧照片修复。
+      </div>
+    </section>
+
+    <section class="privacy-grid" aria-label="运行说明">
+      <article><b>本机处理</b><span>照片不会上传；页面没有上传接口。</span></article>
+      <article><b>模型下载</b><span>首次运行下载模型约 180.1 MiB，运行组件另约 24.6 MiB；浏览器可能缓存。</span></article>
+      <article><b>固定模型</b><span>第三方 ONNX 转换，固定 fidelity 0.7。</span></article>
+      <article><b>运行要求</b><span>仅支持启用 WebGPU 的现代浏览器；图片最多 1200 万像素、单边不超过 8192px；不启用高内存的整模型 CPU 回退。</span></article>
+    </section>
+
+    <section class="workspace" aria-label="人脸增强工作区">
+      <div class="controls">
+        <label class="file-button" for="file">选择照片</label>
+        <input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+        <label for="strength">融合强度 <output id="strength-value">65%</output></label>
+        <input id="strength" type="range" min="30" max="90" value="65" step="5">
+        <button id="run" type="button" disabled>检测并增强人脸</button>
+        <button id="cancel" class="secondary" type="button" disabled>停止</button>
+        <button id="download" class="secondary" type="button" disabled>下载 PNG</button>
+      </div>
+
+      <div id="compatibility" class="status" role="status">正在检测 WebGPU…</div>
+      <div class="progress-wrap" aria-live="polite">
+        <progress id="progress" max="100" value="0"></progress>
+        <p id="message">请选择一张照片。</p>
+      </div>
+
+      <div class="compare" id="compare" hidden>
+        <figure>
+          <figcaption>原图</figcaption>
+          <canvas id="before"></canvas>
+        </figure>
+        <figure>
+          <figcaption>人脸增强结果</figcaption>
+          <canvas id="after"></canvas>
+        </figure>
+      </div>
+    </section>
+
+    <section class="notes">
+      <h2>使用前必须知道</h2>
+      <ul>
+        <li>人脸小于约 48 像素、置信度不足、关键点与检测框不一致、五点几何异常、越界、严重侧脸或融合区域与更高置信度人脸重叠时会跳过，避免无依据重画或重复粘贴。</li>
+        <li>多人照片逐脸处理，最多 8 张脸；请逐一检查身份、年龄、眼睛、嘴、脸型和发际线。不适用于身份核验、档案级复原或取证。</li>
+        <li>此预览用于个人、非商业研究。CodeFormer 官方权重采用 S-Lab License 1.0，商业使用需另行授权。</li>
+        <li>ONNX 文件来自第三方转换仓库，不是 CodeFormer 官方发布物；结果以官方 PyTorch 基线为质量参照。</li>
+      </ul>
+      <p class="links"><a href="./notices/PROVENANCE.md">模型与运行时来源</a><a href="./notices/CODEFORMER_S-LAB_LICENSE-1.0.txt">CodeFormer 许可</a><a href="./notices/YUNET_MIT.txt">YuNet 许可</a><a href="./notices/ONNXRUNTIME_MIT-1.29.0.txt">ONNX Runtime 许可</a><a href="./notices/ONNXRUNTIME_ThirdPartyNotices-1.29.0.txt">ONNX Runtime 第三方声明</a></p>
+    </section>
+  </main>
+
+  <footer>不采集照片、文件名或人脸数据。关闭页面即可结束本次处理。</footer>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

@@ -3,6 +3,7 @@ dist/
 dist-origin/
 dist-v2/
 dist-v2-canary/
+dist-codeformer-lab/
 .DS_Store
 *.log
 *.onnx
