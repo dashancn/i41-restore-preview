@@ -47,7 +47,7 @@ test('light scratches and dark spots have separate polarity; protect repeated ed
  assert.equal(restore(ink,w,h,m).changed,0);
  assert.ok(run(ink,m,{mode:'dark'})[4*(30*w+28)]>120);
  assert.equal(restore(src,w,h,m,{mode:'dark'}).changed,0);
- for(const spacing of [3,4,5,6]){
+ for(const spacing of [3,4,5,6,7,8,9,10,11,12]){
   const bars=gray(x=>x%spacing?90:200);
   assert.equal(restore(bars,w,h,m).changed,0);
  }
@@ -70,6 +70,160 @@ test('optional long dark lines across a gradient: keep off-mask pixels, short ma
  }
  const point=gray((x,y)=>x===40&&y===32?65:130);
  assert.equal(restore(point,w,h,m,{mode:'line'}).changed,0);
+});
+test('protect repeated ink and short dashes from the long line detector',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const spacing of [3,4,5,6,7,8,9,10,11,12]){
+  for(const f of [(x,y)=>x,(x,y)=>y,(x,y)=>x+y]){
+   const bars=gray((x,y)=>f(x,y)%spacing===0?95:145);
+   assert.equal(restore(bars,w,h,m,{mode:'line'}).changed,0,`pitch ${spacing}`);
+  }
+ }
+ const dash=gray((x,y)=>x>=35&&x<=45&&y===32?75:155);
+ assert.equal(restore(dash,w,h,m,{mode:'line'}).changed,0);
+});
+test('recover soft shoulders on a gradient, including a weak tail',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const slope of [0,.16,-.25,.5,-.75,1]){
+  const path=x=>Math.round(32+slope*(x-40));
+  const a=gray((x,y)=>45+3*y-[31,15,0][Math.min(2,Math.abs(y-path(x)))]*(x>48?.5:1));
+  const b=run(a,m,{mode:'line',amount:100});
+  for(let x=32;x<=51;x++)for(let k=-1;k<=1;k++){
+   const y=path(x)+k;
+   assert.ok(Math.abs(b[4*(y*w+x)]-(45+y*3))<=3,`slope ${slope} x ${x} y ${y}`);
+  }
+ }
+});
+test('mixed mode repairs both polarities, not exclusions, background or steps',()=>{
+ const m=new Uint8Array(n).fill(1);m.fill(0,0,16*w);
+ const a=gray(x=>x===19?172:x===53?98:130),before=a.slice();
+ const b=run(a,m,{mode:'mixed',amount:100});
+ for(let i=0;i<n;i++){
+  if(!m[i]||![19,53].includes(i%w))assert.deepEqual(b.subarray(4*i,4*i+4),before.subarray(4*i,4*i+4));
+  if(i>=20*w&&i<44*w)assert.equal(b[4*i],130);
+ }
+ assert.deepEqual(a,before);assert.deepEqual(run(a,m,{mode:'mixed',amount:0}),a);
+ for(let angle=0;angle<180;angle+=5){
+  const q=angle*Math.PI/180;
+  const step=gray((x,y)=>(x-40)*Math.cos(q)+(y-32)*Math.sin(q)>.25?165:85);
+  assert.equal(restore(step,w,h,m,{mode:'mixed'}).changed,0);
+ }
+});
+for(const mode of ['normal','mixed'])test(`${mode}: bright runs must not eat into a clean step`,()=>{
+ for(const length of [35,7,11])for(const height of [30,12,20,44])for(const side of [1,-1])
+ for(const swap of [false,true])for(const inclusive of [true,false]){
+  const [W,H]=swap?[64,150]:[150,64],src=new Uint8ClampedArray(W*H*4).fill(255);
+  const index=(x,y)=>4*(swap?x*W+y:y*W+x),gap=x=>Math.abs(x-75)<=length/2;
+  for(let x=0;x<150;x++)for(let y=0;y<64;y++){
+   const i=index(x,y),high=(y-32)*side<(inclusive?1:0);
+   src.fill(gap(x)?(high?130+height:130):(y===32?170:130),i,i+3);
+  }
+  const pixels=restore(src,W,H,new Uint8Array(W*H).fill(1),{mode,amount:82}).pixels;
+  for(let x=0;x<150;x++)if(gap(x))for(let k=-2;k<=2;k++){
+   const i=index(x,32+k);
+   assert.equal(pixels[i],src[i],`x=${x} offset=${k} length=${length} height=${height} side=${side} swap=${swap} inclusive=${inclusive}`);
+  }
+  assert.ok(pixels[index(30,32)]<145&&pixels[index(120,32)]<145);
+ }
+});
+test('bright diagonal band with feathered shoulders: reduce residuals, not paper texture',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const slope of [.4,-.75,1]){
+  const offset=(x,y)=>Math.abs(x-Math.round(40+(y-32)*slope));
+  const paper=(x,y)=>100+((x*3+y*7)%9)-4;
+  const a=gray((x,y)=>paper(x,y)+([92,58,16][offset(x,y)]||0));
+  const out=run(a,m,{mode:'normal',amount:100});
+  let residual=0;
+  for(let y=18;y<46;y++)for(let x=0;x<w;x++){
+   const i=4*(y*w+x);
+   if(offset(x,y)>2)assert.equal(out[i],a[i]);
+   else residual+=Math.abs(out[i]-paper(x,y));
+  }
+  assert.ok(residual<28*5*6,`slope ${slope}: ${residual}`);
+ }
+});
+test('continue a faint section only when it connects two strong runs',()=>{
+ const W=150,H=64,mask=new Uint8Array(W*H).fill(1);
+ for(const slope of [0,.125,-.25]){
+  const path=x=>Math.round(32+(x-75)*slope);
+  const input=Uint8ClampedArray.from({length:W*H*4},(_,j)=>{
+   const i=j>>2,x=i%W,y=Math.floor(i/W);
+   return j%4===3?255:y===path(x)?(x>57&&x<93?116:90):130;
+  });
+  const center=4*(path(75)*W+75);
+  const b=restore(input,W,H,mask,{mode:'line'}).pixels;
+  assert.ok(b[center]>=126);
+  for(let x=93;x<W;x++)input.fill(130,4*(path(x)*W+x),4*(path(x)*W+x)+3);
+  assert.equal(restore(input,W,H,mask,{mode:'line'}).pixels[center],116);
+ }
+});
+for(const mode of ['line','mixed'])for(const gap of ['step','mostly step','weak valley']){
+ test(`${mode}: one-sided steps cannot support or receive gap repairs (${gap})`,()=>{
+  const lengths=gap==='step'?[35,7,11]:[35];
+  const polarities=mode==='mixed'&&gap==='step'?[1,-1]:[1];
+  for(const polarity of polarities)for(const length of lengths)for(const step of [30,12,20,44])for(const side of [1,-1])for(const transpose of [false,true]){
+   const [W,H]=transpose?[64,150]:[150,64],start=75-(length-1)/2,end=75+(length-1)/2;
+   const index=(x,y)=>4*(transpose?x*W+y:y*W+x);
+   const input=new Uint8ClampedArray(W*H*4).fill(255);
+   for(let x=0;x<150;x++)for(let y=0;y<64;y++){
+    let value=y===32?90:130;
+    if(x>=start&&x<=end){
+     // A lone valley cannot justify a bridge; a lone step must survive a valid one.
+     const across=(y-32)*side;
+     // Keep the isolated step short so it isn't a perpendicular scratch.
+     const edge=gap!=='weak valley'||(Math.abs(x-75)<=1&&across>=-7);
+     value=edge&&across<0?130+step:130;
+     if(y===32&&(gap==='weak valley'?x!==75:gap==='mostly step'&&x===75))value=116;
+    }
+    const i=index(x,y);input.fill(130+polarity*(value-130),i,i+3);
+   }
+   const out=restore(input,W,H,new Uint8Array(W*H).fill(1),{mode,amount:82}).pixels;
+   const at=(x,k=0)=>out[index(x,32+side*k)],label=`step ${polarity*step}, length ${length}, side ${side}, transpose ${transpose}`;
+   if(gap==='step')for(let x=start;x<=end;x++)for(let k=-2;k<=2;k++){
+    assert.equal(at(x,k),input[index(x,32+side*k)],`${label}, x ${x}, offset ${k}`);
+   }
+   assert.deepEqual([at(75),at(75,1)],[gap==='mostly step'?116:130,130],label);
+   if(polarity===1)assert.ok(at(30)>120&&at(120)>120,label);
+   else assert.ok(at(30)<140&&at(120)<140,label);
+   if(gap==='weak valley'){
+    assert.ok(at(72)>=126&&at(76)>=126,label);
+    assert.equal(at(76,1),130,label); // Valid center, but the shoulder is on the step.
+   }
+  }
+ });
+}
+test('direct segments leave monotone transitions and clean shoulders beside a real peak alone',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const [mode,sign] of [['line',-1],['mixed',-1],['mixed',1]])for(const peak of [false,true]){
+  const a=gray((x,y)=>{
+   const k=y-32;
+   if(x<37||x>43)return k===0?130+sign*40:130;
+   const profile=peak?[-30,-30,25,0,0]:[-22,-10,-3,0,0];
+   return 130+sign*(k < -2?-30:k>2?0:profile[k+2]);
+  });
+  const b=run(a,m,{mode,amount:82});
+  for(let x=37;x<=43;x++)for(let k=-2;k<=2;k++){
+   const i=4*((32+k)*w+x);
+   if(peak&&k===0)assert.ok(sign*(a[i]-b[i])>0);
+   else assert.equal(b[i],a[i],`${mode}, sign ${sign}, peak ${peak}, x ${x}, offset ${k}`);
+  }
+ }
+});
+test('a weak tail below the ridge threshold retains both soft shoulders on a linear gradient',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const [mode,sign] of [['line',-1],['mixed',-1],['mixed',1]])for(const slope of mode==='line'?[-3,-2,2,3]:[-2,2]){
+  const paper=y=>130+slope*(y-32);
+  const a=gray((x,y)=>paper(y)+sign*([8,6][Math.abs(y-32)]||0)*(x<=48?4:1));
+  const b=run(a,m,{mode,amount:100});
+  for(let x=49;x<=51;x++)for(let y=31;y<=33;y++)assert.equal(b[4*(y*w+x)],paper(y));
+ }
+});
+test('protect spaced frame rails at different inclinations',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const spacing of [16,24,32])for(const slope of [-.125,0,.25]){
+  const bars=gray((x,y)=>Math.abs(y-Math.round(32+(x-40)*slope))===spacing/2?72:128);
+  for(const mode of ['line','mixed'])assert.equal(restore(bars,w,h,m,{mode}).changed,0,`${mode}, ${spacing}, ${slope}`);
+ }
 });
 test('check encoded geometry before decoding',()=>{
  const png=Buffer.from('89504e470d0a1a0a0000000d494844520000006400000050080200000000000000000000044944415400000000000000000000000049454e4400000000','hex');

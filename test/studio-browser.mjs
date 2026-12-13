@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-next/':'https://studio.invalid/i41-restore-preview/studio-next/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-detail/':'https://studio.invalid/i41-restore-preview/studio-detail/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -23,21 +23,34 @@ try{
  const shot=name=>page.screenshot({path:`${dir}/ui-${name}-${mobile}.png`,fullPage:true});
  const fit=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  const fixture=await page.evaluate(async()=>{
-  const c=document.createElement('canvas');c.width=400;c.height=320;const g=c.getContext('2d');g.fillStyle='#646464';g.fillRect(0,0,400,320);g.fillStyle='#eee';g.fillRect(200,10,2,300);return c.toDataURL().split(',')[1];
+  const c=document.createElement('canvas');c.width=400;c.height=320;const g=c.getContext('2d');g.fillStyle='#646464';g.fillRect(0,0,400,320);g.fillStyle='#eee';g.fillRect(200,10,2,300);
+  g.fillStyle='#404040';g.fillRect(70,10,1,300);return c.toDataURL().split(',')[1];
  });
  await shot('empty');await fit();
  const load=async input=>{await $('file').setInputFiles(input);await page.waitForSelector('#run:enabled');};
  const run=async()=>{await $('run').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
- const exportFile=async name=>{const d=page.waitForEvent('download');await $('save').click();const dl=await d;await dl.saveAs(`${dir}/${name}-${mobile}.png`);assert.equal(dl.suggestedFilename(),'i41-restored.png');
-  if(name==='scratch'){
-   const decoded=await page.evaluate(async data=>{
+ const exportFile=async (name,maskPNG)=>{const d=page.waitForEvent('download');await $('save').click();const dl=await d;await dl.saveAs(`${dir}/${name}-${mobile}.png`);assert.equal(dl.suggestedFilename(),'i41-restored.png');
+  if(name==='scratch'||name==='exclude'){
+   const decoded=await page.evaluate(async ([data,mask,original])=>{
+    const read=async data=>{
      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
      const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
      const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;
      const g=c.getContext('2d');g.drawImage(bitmap,0,0);bitmap.close();
-     return [c.width,c.height,g.getImageData(200,160,1,1).data[0],g.getImageData(200,30,1,1).data[0]];
-   },readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'));
-   assert.deepEqual(decoded,[400,320,125,238]);
+     return g.getImageData(0,0,c.width,c.height);
+    };
+    const result=await read(data),at=(x,y)=>result.data[4*(y*result.width+x)];
+    if(mask){
+     const area=await read(mask),src=await read(original);let excluded=0;
+     for(let j=0;j<src.data.length;j+=4)if(area.data[j+3]<128){
+      excluded++;
+      for(let k=j;k<j+4;k++)if(result.data[k]!==src.data[k])throw Error('Excluded pixel changed');
+     }
+     if(!excluded)throw Error('Missing exclusion');
+    }
+    return [result.width,result.height,at(200,160),at(200,30),at(70,160)];
+   },[readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'),maskPNG,fixture]);
+   assert.deepEqual(decoded,name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
   }
  };
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
@@ -45,6 +58,7 @@ try{
  const pair=()=>page.evaluate(()=>{const g=document.getElementById('image').getContext('2d');return [160,30].map(y=>g.getImageData(200,y,1,1).data[0]);});
  assert.equal(await $('all').count(),1);
  assert.equal(await page.locator('#mode option[value=line]').count(),1);
+ assert.equal(await page.locator('#mode option[value=mixed]').count(),1);
  await $('amount').press('Home');await $('all').click();assert.ok(await $('undo').isDisabled());
  await $('amount').press('End');await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
  const whole=async()=>{await $('all').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
@@ -52,6 +66,10 @@ try{
  assert.ok(await $('all').isDisabled());await $('erase').click();
  await $('mask').scrollIntoViewIfNeeded();await $('mask').click();await run();
  assert.deepEqual(await pair(),[238,125]);
+ await $('mode').selectOption('mixed');assert.ok(await $('save').isDisabled());
+ assert.match(await $('status').textContent(),/误删/);
+ const exclusion=await $('mask').evaluate(c=>c.toDataURL().split(',')[1]);
+ await run();await exportFile('exclude',exclusion);assert.deepEqual(await pair(),[238,125]);
  await $('undo').click();await $('amount').press('End');await run();assert.deepEqual(await pair(),[100,100]);
  await $('amount').press('Home');assert.ok(await $('save').isDisabled());
  await $('undo').click();assert.ok(await $('all').isEnabled());
@@ -116,6 +134,8 @@ try{
    await $('clear').click();await whole();await exportFile('whole');await shot('whole');
   await $('mode').selectOption('line');assert.ok(await $('save').isDisabled());
   await run();await exportFile('track');
+  await $('mode').selectOption('mixed');assert.ok(await $('save').isDisabled());
+  await run();await exportFile('mixed');await shot('mixed');
   await $('compare').click();const original=await $('image').evaluate(c=>c.toDataURL().split(',')[1]);
   const {writeFileSync}=await import('node:fs');writeFileSync(dir+'/decoded.png',Buffer.from(original,'base64'));
  }

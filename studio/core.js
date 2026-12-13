@@ -46,7 +46,7 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,m
   limits(w,h);
   const n=w*h;
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     !['normal','dark','line'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     !['normal','dark','line','mixed'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
   const y=new Uint8Array(n);let selected=0;
   for(let i=0,j=0;i<n;i++,j+=4){

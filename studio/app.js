@@ -104,7 +104,7 @@ async function load(file){
 $('file').onchange=e=>{const file=e.target.files[0];e.target.value='';load(file);};
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();if(!source)load(e.dataTransfer.files[0]);else if(!job)say('请先保存结果，再点击更换照片。');};
 for(const id of sliders)$(id).oninput=()=>edit();
-$('amount').oninput=$('mode').onchange=()=>edit($('mode').value==='line'?'细长暗线可能误删发丝或文字，建议框选后预览。':'去痕设置已变更，请重新预览。');
+$('amount').oninput=$('mode').onchange=()=>edit(['line','mixed'].includes($('mode').value)?'可能误删发丝、文字或建筑细线，建议框选划痕后预览。':'去痕设置已变更，请重新预览。');
 $('size').oninput=()=>{$('size').nextElementSibling.value=$('size').value;};
 $('preset').onclick=()=>{sliders.forEach((id,i)=>$(id).value=[55,22,15,0][i]);edit('已设置整图增强，点击预览修复。');};
 $('zero').onclick=()=>{for(const id of sliders)$(id).value=0;edit('整图调整已关闭。');};
