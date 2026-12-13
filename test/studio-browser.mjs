@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio/':'https://studio.invalid/i41-restore-preview/studio/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-next/':'https://studio.invalid/i41-restore-preview/studio-next/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -37,11 +37,26 @@ try{
      const g=c.getContext('2d');g.drawImage(bitmap,0,0);bitmap.close();
      return [c.width,c.height,g.getImageData(200,160,1,1).data[0],g.getImageData(200,30,1,1).data[0]];
    },readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'));
-   assert.deepEqual(decoded,[400,320,106,238]);
+   assert.deepEqual(decoded,[400,320,125,238]);
   }
  };
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
  await $('run').click();assert.match(await $('status').textContent(),/涂|调/);
+ const pair=()=>page.evaluate(()=>{const g=document.getElementById('image').getContext('2d');return [160,30].map(y=>g.getImageData(200,y,1,1).data[0]);});
+ assert.equal(await $('all').count(),1);
+ assert.equal(await page.locator('#mode option[value=line]').count(),1);
+ await $('amount').press('Home');await $('all').click();assert.ok(await $('undo').isDisabled());
+ await $('amount').press('End');await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
+ const whole=async()=>{await $('all').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
+ await whole();assert.deepEqual(await pair(),[125,125]);assert.match(await $('status').textContent(),/整张/);
+ assert.ok(await $('all').isDisabled());await $('erase').click();
+ await $('mask').scrollIntoViewIfNeeded();await $('mask').click();await run();
+ assert.deepEqual(await pair(),[238,125]);
+ await $('undo').click();await $('amount').press('End');await run();assert.deepEqual(await pair(),[100,100]);
+ await $('amount').press('Home');assert.ok(await $('save').isDisabled());
+ await $('undo').click();assert.ok(await $('all').isEnabled());
+ await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
+ assert.equal(await $('amount').inputValue(),'82');
  const point=async()=>{const r=await $('mask').boundingBox();return [r.x+r.width/2,r.y+r.height/2];};
  if(!mobile){
    const [x,y]=await point();await page.mouse.move(x,y);await page.mouse.down();
@@ -65,7 +80,7 @@ try{
  const pressed=()=>page.locator('button[aria-pressed=true]').evaluateAll(buttons=>buttons.map(b=>b.id));
  assert.deepEqual(await pressed(),['pan']);assert.match(await $('status').textContent(),/移动.*画笔.*编辑/);
  await shot('result');await exportFile('scratch');
- const sample=()=>page.evaluate(()=>{const g=document.querySelector('#image').getContext('2d');return [g.getImageData(200,160,1,1).data[0],g.getImageData(200,30,1,1).data[0]];});
+ const sample=pair;
  const after=await sample();assert.ok(after[0]<130&&after[1]===238);
  await $('compare').click();assert.deepEqual(await sample(),[238,238]);await $('compare').click();assert.deepEqual(await sample(),after);
  // The center scratch still repairs when the only global adjustment is skipped.
@@ -73,7 +88,7 @@ try{
  const mixed=await $('status').textContent();
  assert.deepEqual(await sample(),after);assert.match(mixed,/已跳过明暗拉伸/);
  assert.doesNotMatch(mixed,/已应用整图设置/);
- assert.match(mixed,/共修改 ([1-9]\d*) 像素。局部修补 \1 像素。/);
+ assert.match(mixed,/共修改 ([1-9]\d*) 像素。选区去痕 \1 像素。/);
  await $('undo').click();assert.ok(await $('save').isDisabled());assert.deepEqual(await pressed(),['brush']);
  await $('preset').click();await run();
  await $('plus').click();await $('pan').click();assert.ok(await $('save').isEnabled());await $('fit').click();
@@ -94,10 +109,13 @@ try{
  if(!mobile&&process.env.TRIAL){
   const real=id=>process.env.TRIAL+'/inputs/'+id+'.jpg';
   await load(real('151356-web'));await $('tone').press('End');await run();await shot('portrait');await exportFile('portrait');
-  await load(real('160087-print'));await $('mode').selectOption('strong');await $('rect').click();
+  await load(real('160087-print'));await $('rect').click();
   const box=await $('mask').boundingBox();const xy=(x,y)=>[box.x+box.width*x/2589,box.y+box.height*y/3400];
   await page.mouse.move(...xy(540,550));await page.mouse.down();await page.mouse.move(...xy(810,850),{steps:10});await page.mouse.up();
   await run();console.log(await $('status').textContent());await exportFile('studio');await shot('studio');
+   await $('clear').click();await whole();await exportFile('whole');await shot('whole');
+  await $('mode').selectOption('line');assert.ok(await $('save').isDisabled());
+  await run();await exportFile('track');
   await $('compare').click();const original=await $('image').evaluate(c=>c.toDataURL().split(',')[1]);
   const {writeFileSync}=await import('node:fs');writeFileSync(dir+'/decoded.png',Buffer.from(original,'base64'));
  }

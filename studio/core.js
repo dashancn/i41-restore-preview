@@ -42,11 +42,11 @@ function curve(y){
   return Float32Array.from({length:256},(_,t)=>Math.round(t<lo?a*t/lo:t>hi?b+(t-hi)*(255-b)/(255-hi):a+(t-lo)*(b-a)/(hi-lo))-t);
 }
 
-export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,mode='normal'}={}){
+export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,mode='normal'}={}){
   limits(w,h);
   const n=w*h;
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     !['normal','strong'].includes(mode)||![tone,noise,detail,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     !['normal','dark','line'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
   const y=new Uint8Array(n);let selected=0;
   for(let i=0,j=0;i<n;i++,j+=4){
@@ -54,8 +54,8 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,mode='norma
     if(mask[i])selected++;
     y[i]=(19595*src[j]+38470*src[j+1]+7471*src[j+2]+32768)>>>16;
   }
-  if(selected>Math.min(n*.25,1000000))throw new RangeError('选区过大，请缩小至全图的 ¼ 以内且不超过 100 万像素。');
-  const repaired=selected?clean(y,w,h,mask,mode):y;
+  // Pixel count is bounded at decode. Selection coverage allocates no additional buffers.
+  const repaired=selected&&amount?clean(y,w,h,mask,mode,amount):y;
   const delta=tone?curve(repaired):null, pixels=src.slice();
   let changed=0,local=0;
   for(let i=0,j=0;i<n;i++,j+=4){

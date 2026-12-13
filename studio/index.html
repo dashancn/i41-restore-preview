@@ -4,29 +4,31 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>老照片修复 · i41 本地工作台</title>
+<title>老照片修复 · 整张试修版</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="./style.css">
 <script type="module" src="./app.js"></script></head>
 <body>
-<header><h1><b>i41</b> 老照片修复</h1><span>免费 · 照片不上传</span></header>
+<header><h1><b>i41</b> 老照片修复</h1><span>试用版 · 本地处理</span></header>
 <main>
 <section class="desk" aria-label="工作台">
 <div class="row top"><span id="info">本地画布</span><input type="file" id="file" accept="image/jpeg,image/png" hidden><button id="choose" hidden>更换照片</button><button id="close" hidden>关闭照片</button></div>
 <div id="stage">
 <div id="welcome">
 <svg viewBox="0 0 84 68" width="84" height="68" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 50 5 10 60 3 61 10"/><rect x="16" y="15" width="62" height="48" rx="3"/><path d="M23 54 39 34 52 47 60 38 71 54Z"/><circle cx="61" cy="27" r="4"/></svg>
-<h2>打开一张老照片</h2><p>改善褪色照片的明暗，或涂选细小划痕与斑点。</p>
+<h2>打开一张老照片</h2><p>一键淡化整张照片的细白痕，或框选任意范围。照片不上传。</p>
 <button id="open" class="primary" disabled>选择照片</button><p id="limit">正在准备本地编辑器…</p><noscript>请启用 JavaScript。</noscript></div>
 <div id="plane" hidden><canvas id="image" aria-label="当前照片"></canvas><canvas id="mask" aria-label="涂选修补区域"></canvas></div></div>
 <fieldset class="row views" id="views" disabled><button id="minus" aria-label="缩小">−</button><button id="fit" title="适应窗口">适应</button><button id="plus" aria-label="放大">＋</button><button id="pan" aria-pressed="false">移动</button><button id="compare" disabled>看原图</button></fieldset>
 </section>
 <aside>
 <fieldset id="tools" disabled>
-<div class="row"><h2>局部修补</h2><select id="mode" aria-label="局部强度"><option value="normal">轻柔</option><option value="strong">加强 · 慎用</option></select></div>
+<div class="row"><h2>细痕与斑点</h2><select id="mode" aria-label="痕迹类型"><option value="normal">浅色痕迹</option><option value="dark">深色痕迹</option><option value="line">细长暗线 · 慎用</option></select></div>
+<button id="all" class="primary">整张试修</button>
+<label>去痕力度<input id="amount" type="range" value="82"><output>82</output></label>
 <div class="row tools"><button id="brush" aria-pressed="true">画笔</button><button id="rect" aria-pressed="false">框选</button><button id="erase" aria-pressed="false">橡皮</button></div>
-<label>笔径<input id="size" type="range" min="2" max="180" value="22"><output>22</output></label>
+<label>笔径<input id="size" type="range" min="2" max="800" value="22"><output>22</output></label>
 <div class="row"><button id="undo">撤销一笔</button><button id="clear">清空选区</button></div>
-<p>只清理蓝绿色选区里的疑似损伤。请避开眼睛、发丝和文字，加强模式可能误删细节。</p>
+<p>细长暗线可能误删发丝，建议只框选划痕。蓝绿色为去痕范围。用橡皮排除五官、文字，再预览。清空选区后可重新整张试修。</p>
 <hr>
 <div class="row"><h2>整图调整</h2><button id="preset">柔和增强</button><button id="zero">归零</button></div>
 <label>明暗拉伸<input id="tone" type="range" value="0"><output>0</output></label>
@@ -40,7 +42,7 @@
 </aside></main>
 <footer><details><summary>使用说明、隐私与限制</summary>
 <p>在照片上拖动画笔或框选。放大后选「移动」拖动画面，再选「画笔」继续。每次预览都从原图重新计算，不叠加上次的结果。修改选区或参数后，请重新预览。预览后可切换原图对比。</p>
-<p>选区上限为全图的四分之一且最多 100 万像素，边缘 6 像素不做局部修补。明暗拉伸会跳过对比度已较高或过低的照片。降噪和锐化可能影响纹理。本工具不生成新五官，不能重建严重模糊、宽折痕或大片缺损。</p>
+<p>可选择整幅照片。孤立的细线可能被误判，建议放大对比。边缘 6 像素（细长暗线 12 像素）不做局部修补。明暗拉伸会跳过对比度已较高或过低的照片。降噪和锐化可能影响纹理。本工具不生成新五官，不能重建严重模糊、宽折痕或大片缺损。</p>
 <p>仅处理你有权使用的静态 JPEG 和不透明 PNG。照片只在当前浏览器内处理，不上传、不用于训练。网页托管方可收到页面访问请求。请保留原件：导出为原像素尺寸的 8 位 PNG，色彩按浏览器解码，原文件元数据不保留。更换、关闭照片或刷新页面会丢失当前编辑。</p>
 <a href="./LICENSE.txt">代码许可</a></details></footer>
 </body></html>

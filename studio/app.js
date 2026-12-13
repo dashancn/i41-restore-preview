@@ -15,6 +15,7 @@ function sync(){
   $('welcome').hidden=!!source;
   for(const id of ['file','open','choose','close'])$(id).disabled=busy||!supported;
   for(const id of ['tools','views','run'])$(id).disabled=busy||!source;
+  $('all').disabled=!!strokes.length;
   $('clear').disabled=$('undo').disabled=!strokes.length;
   $('compare').disabled=busy||!result;
   $('compare').textContent=original?'看修复图':'看原图';
@@ -22,7 +23,7 @@ function sync(){
   $('cancel').hidden=job?.kind!=='run';
   $('run').textContent=job?.kind==='run'?'处理中…':'预览修复';
   for(const id of ['brush','rect','erase','pan'])$(id).setAttribute('aria-pressed',String(selected===id));
-  for(const id of [...sliders,'size'])$(id).nextElementSibling.value=$(id).value;
+  for(const id of [...sliders,'size','amount'])$(id).nextElementSibling.value=$(id).value;
   mask.classList.toggle('hide',!!result);
   mask.style.cursor=selected==='pan'?'grab':'crosshair';
   $('info').textContent=source?`${result&&!original?'修复图':'原图'} · ${image.width} × ${image.height}`:'本地画布';
@@ -53,7 +54,7 @@ function reset(){
   source=null;result=null;original=false;strokes=[];tool='brush';
   image.width=image.height=mask.width=mask.height=1;
   for(const id of sliders)$(id).value=0;
-  $('mode').value='normal';$('fit').textContent='适应';$('size').value=22;sync();
+  $('mode').value='normal';$('amount').value=82;$('fit').textContent='适应';$('size').value=22;sync();
 }
 function finish(j,message,error=false){
   if(job!==j)return;
@@ -95,15 +96,15 @@ async function load(file){
     if(!active(j))return;
     image.width=mask.width=w;image.height=mask.height=h;
     ctx.putImageData(data,0,0);
-    source=data;$('size').value=Math.max(8,Math.min(100,Math.round(Math.min(w,h)*.025)));
-    finish(j,'请涂选细痕，或选择「柔和增强」后预览。');view(true);
+    source=data;$('size').value=Math.max(8,Math.min(300,Math.round(Math.min(w,h)*.04)));
+    finish(j,'点「整张试修」，也可框选任意大小的区域。');view(true);
   }catch(e){if(active(j)){reset();finish(j,e instanceof DOMException?'无法解码，请换用完整的 JPEG 或 PNG。':e.message,true);}}
   finally{bitmap?.close();}
 }
 $('file').onchange=e=>{const file=e.target.files[0];e.target.value='';load(file);};
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();if(!source)load(e.dataTransfer.files[0]);else if(!job)say('请先保存结果，再点击更换照片。');};
 for(const id of sliders)$(id).oninput=()=>edit();
-$('mode').onchange=()=>edit('强度仅作用于选区，请预览并检查细节。');
+$('amount').oninput=$('mode').onchange=()=>edit($('mode').value==='line'?'细长暗线可能误删发丝或文字，建议框选后预览。':'去痕设置已变更，请重新预览。');
 $('size').oninput=()=>{$('size').nextElementSibling.value=$('size').value;};
 $('preset').onclick=()=>{sliders.forEach((id,i)=>$(id).value=[55,22,15,0][i]);edit('已设置整图增强，点击预览修复。');};
 $('zero').onclick=()=>{for(const id of sliders)$(id).value=0;edit('整图调整已关闭。');};
@@ -146,18 +147,29 @@ mask.onpointerup=e=>{
   strokes.push(s);redraw();edit(s.points.length>=1024?'单笔达到上限，请检查选区后补画。':'选区已更新。点击预览修复检查效果。');
 };
 mask.onlostpointercapture=mask.onpointercancel=e=>{if(gesture?.id===e.pointerId){gesture=null;redraw();sync();}};
+// A full selection is one undoable stroke; never override exclusions.
+$('all').onclick=()=>{
+  if(!source||job||gesture||strokes.length)return;
+  if(!+$('amount').value)return say('去痕力度为 0，请调高后整张试修。',true);
+  strokes.push({tool:'rect',size:1,points:[[0,0],[image.width,image.height]]});
+  redraw();$('run').click();
+};
 $('run').onclick=()=>{
   if(!source||job||gesture)return;
-  const options=Object.fromEntries(sliders.map(id=>[id,+$(id).value]));options.mode=$('mode').value;
+  const options=Object.fromEntries(sliders.map(id=>[id,+$(id).value]));options.mode=$('mode').value;options.amount=+$('amount').value;
   const global=sliders.some(id=>options[id]!==0);
-  if(!strokes.length&&!global)return say('请先涂选细痕，或设置整图调整。',true);
+  if(!strokes.length&&!global)return say('请点「整张试修」、涂选细痕或设置整图调整。',true);
+  if(!global&&!options.amount)return say('去痕力度为 0，请调高后预览。',true);
   edit();const j=start('run','正在本机处理，可随时取消。');
   const w=image.width,h=image.height;
   try{
     const area=new Uint8Array(w*h);
     if(strokes.length){
-      const rgba=ink.getImageData(0,0,w,h).data;
-      for(let i=0;i<area.length;i++)area[i]=rgba[i*4+3]>=128?1:0;
+      // Copy in strips so a full selection needs no temporary full RGBA readback.
+      for(let row=0;row<h;row+=128){
+        const rgba=ink.getImageData(0,row,w,Math.min(128,h-row)).data;
+        for(let i=0;i<rgba.length/4;i++)area[row*w+i]=rgba[i*4+3]>=128?1:0;
+      }
     }
     const worker=j.worker=new Worker('./worker.js',{type:'module'});
     worker.onerror=worker.onmessageerror=()=>{if(active(j))finish(j,'处理组件不可用，请检查网络或更换浏览器。',true);};
@@ -166,15 +178,15 @@ $('run').onclick=()=>{
       if(data.error)return finish(j,data.error,true);
       if(!data.changed){
         if(data.skippedTone)return finish(j,'明暗范围不适合拉伸，未产生变化。',true);
-        if(global&&!data.selected)return finish(j,'整图调整未产生变化，请加大调整幅度后重试。',true);
-        return finish(j,'未检测到可修补的细痕，请调整选区或强度。',true);
+        if(global&&(!data.selected||!options.amount))return finish(j,'整图调整未产生变化，请加大调整幅度后重试。',true);
+        return finish(j,'没有明显变化。请核对选区、痕迹深浅或力度，原图已保留。',true);
       }
       try{
         const output=new ImageData(data.pixels,w,h);
         if(!active(j))return;
         ctx.putImageData(output,0,0);result=output;
-        const local=strokes.length?`局部修补 ${data.local} 像素。`:'';
-        finish(j,`共修改 ${data.changed} 像素。${local}${data.skippedTone?'已跳过明暗拉伸。':''}请对比原图后下载。预览时可移动，选「画笔」继续编辑。`);
+        const local=data.selected?`${data.selected===w*h?'整张':'选区'}去痕 ${data.local} 像素。`:'';
+        finish(j,`共修改 ${data.changed} 像素。${local}${data.skippedTone?'已跳过明暗拉伸。':''}可移动对比，选「橡皮」排除误修处或用画笔编辑。`);
       }catch{result=null;finish(j,'无法显示结果，请使用较小的照片。',true);}
     };
     worker.postMessage({source:source.data,w,h,mask:area,options},[area.buffer]);
