@@ -225,6 +225,76 @@ test('protect spaced frame rails at different inclinations',()=>{
   for(const mode of ['line','mixed'])assert.equal(restore(bars,w,h,m,{mode}).changed,0,`${mode}, ${spacing}, ${slope}`);
  }
 });
+test('follow a bowed faint gap only with matching dark anchors and respect exclusions',()=>{
+ const W=150,H=72;
+ for(const mode of ['line','mixed'])for(const sign of [-1,1])for(const transpose of [false,true]){
+  const idx=(x,y)=>transpose?x*H+y:y*W+x;
+  const row=x=>36+sign*Math.round(2*Math.max(0,1-Math.abs(x-75)/20));
+  const a=new Uint8ClampedArray(W*H*4).fill(130),mask=new Uint8Array(W*H).fill(1);
+  for(let i=3;i<a.length;i+=4)a[i]=255;
+  for(let x=0;x<W;x++){
+   const j=4*idx(x,row(x));a.fill(Math.abs(x-75)<=20?116:90,j,j+3);
+  }
+  mask[idx(75,row(75))]=0;
+  const apply=()=>restore(a,transpose?H:W,transpose?W:H,mask,{mode}).pixels;
+  const b=apply();
+  for(let x=69;x<=81;x++){
+   const i=idx(x,row(x));assert.ok(mask[i]?b[4*i]>=125:b[4*i]===116,`${mode} x=${x} got ${b[4*i]}`);
+  }
+  for(let i=0;i<a.length;i+=4)if(a[i]===130)assert.equal(b[i],130);
+  for(let x=96;x<W;x++){const j=4*idx(x,row(x));a.fill(130,j,j+3);}
+  assert.equal(apply()[4*idx(74,row(74))],116);
+ }
+});
+test('keep bright printing next to high contrast panels, yet remove it on plain paper',()=>{
+ const m=new Uint8Array(n).fill(1);
+ for(const mode of ['normal','mixed'])for(const reverse of [false,true]){
+  const mark=(x,y)=>x===40&&y>=27&&y<=37;
+  const panel=gray((x,y)=>mark(x,y)?142:(reverse?x<22:x>58)?204:100);
+  const plain=gray((x,y)=>mark(x,y)?142:100);
+  const i=4*(32*w+40);
+  assert.equal(run(panel,m,{mode})[i],142);
+  assert.ok(run(plain,m,{mode})[i]<111);
+ }
+});
+test('reduce clusters of irregular diagonal scuffs in grain without smoothing unmarked paper',()=>{
+ const W=140,H=120;
+ for(const mode of ['normal','mixed'])for(const sign of [1,-1]){
+  const mask=new Uint8Array(W*H).fill(1),a=new Uint8ClampedArray(W*H*4).fill(255);
+  let seed=271;
+  const clean=[],marks=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   const i=y*W+x;
+   seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+   clean[i]=90+Math.round((seed/2**32-.5)*18);
+   const across=x+sign*Math.round(.72*(y-60));
+   const d=Math.min(...[55,62,72,78,87].map(c=>Math.abs(across-c)));
+   marks[i]=d<=1&&y>20&&y<100?(d?23:39)+(seed%19):0;
+   a.fill(clean[i]+marks[i],4*i,4*i+3);
+   if((x+y)%17===0)mask[i]=0;
+  }
+  const b=restore(a,W,H,mask,{mode}).pixels;
+  let missed=0,total=0;
+  for(let i=0;i<mask.length;i++){
+   if(!mask[i]||!marks[i])assert.equal(b[4*i],a[4*i]);
+   else if(marks[i]>=39){total++;if(b[4*i]-clean[i]>25)missed++;}
+  }
+  assert.ok(missed<total*.33,`${mode}: ${missed}/${total} high residuals`);
+ }
+});
+test('do not erase regular bright rulings on grainy paper',()=>{
+ for(const mode of ['normal','mixed'])for(const pitch of [5,7,9,12])for(const project of [(x,y)=>x,(x,y)=>y,(x,y)=>x+y]){
+  let seed=64;
+  const a=gray((x,y)=>{
+   seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+   return 100+(seed>>>28)+(project(x,y)%pitch?0:44);
+  });
+  const b=run(a,new Uint8Array(n).fill(1),{mode});
+  for(let x=18;x<w-18;x++)for(let y=18;y<h-18;y++){
+   const j=4*(y*w+x);assert.equal(b[j],a[j],`${mode} pitch=${pitch} at ${x},${y}`);
+  }
+ }
+});
 test('check encoded geometry before decoding',()=>{
  const png=Buffer.from('89504e470d0a1a0a0000000d494844520000006400000050080200000000000000000000044944415400000000000000000000000049454e4400000000','hex');
  assert.deepEqual(header(png),[100,80]);

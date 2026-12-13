@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-detail/':'https://studio.invalid/i41-restore-preview/studio-detail/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-grain/':'https://studio.invalid/i41-restore-preview/studio-grain/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});

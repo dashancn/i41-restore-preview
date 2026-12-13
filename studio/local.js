@@ -54,7 +54,93 @@ export function clean(a,w,h,allow,mode='normal',amount=82) {
     }
   }
   if(sign>0)bands(a,w,h,allow,amount,out);
-  return mode==='mixed'?tracks(a,w,h,allow,amount,out,true):out;
+  if(mode==='mixed')tracks(a,w,h,allow,amount,out,true);
+  if(sign>0){
+    scuffs(a,w,h,allow,amount,out,dirs);
+    protectPrint(a,w,h,out);
+  }
+  return out;
+}
+
+// A grainy scan of a regular ruling still repeats after thresholding.
+// Test both axes; compare only pairs inside the same 25-pixel window.
+function repeats(a,w,i,threshold){
+  for(const d of [1,w])for(let pitch=3;pitch<=12;pitch++){
+    const along=d===1?w:1;
+    let hits=0,miss=0;
+    for(let v=-12;v<=12&&miss<14;v+=3){
+      const j=i+v*along;
+      for(let k=-12;k<=12-pitch;k++){
+        const l=a[j+k*d]>=threshold,r=a[j+(k+pitch)*d]>=threshold;
+        if(l&&r)hits++;
+        else if(l!==r)miss++;
+      }
+    }
+    if(miss<14&&hits>=9&&hits>=4*miss)return true;
+  }
+  return false;
+}
+
+// Dense, irregular scuffs contaminate the average around a single dot.
+// Estimate the paper from the lower half of a small source histogram.
+function scuffs(a,w,h,allow,amount,out,dirs){
+  const bins=new Uint16Array(256);
+  for(let y=12;y<h-12;y+=5)for(let x=12;x<w-12;x+=5){
+    bins.fill(0);
+    for(let v=-12;v<=12;v++)for(let j=(y+v)*w+x-12,end=j+25;j<end;j++)bins[a[j]]++;
+    let level=0,count=bins[0];
+    function quantile(rank){while(count<rank)count+=bins[++level];return level;}
+    const floor=quantile(12),paper=quantile(220),median=quantile(313),bright=quantile(580);
+    if(paper-floor<5||paper-floor>20||median-paper>10||bright-paper<22||bright-paper>60)continue;
+    // Avoid extending cleanup into print or facial highlights on a
+    // busy wider background. The histogram itself may miss those edges.
+    let shadows=0,high=0;
+    for(let v=-24;v<=24;v+=3)for(let u=-24;u<=24;u+=3){
+      if(y+v<0||y+v>=h||x+u<0||x+u>=w)continue;
+      const value=a[(y+v)*w+x+u];
+      if(value<paper-23)shadows++;
+      if(value>paper+62)high++;
+    }
+    if(shadows>4||high>5||quantile(620)-paper<44)continue;
+    if(repeats(a,w,y*w+x,paper+20))continue;
+    const base=paper+2;
+    for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
+      const i=(y+v)*w+x+u,p=a[i];
+      if(!allow[i]||p-base<22||out[i]!==p)continue;
+      let votes=0,total=0;
+      for(const d of dirs){
+        for(let r=2;r<=5;r++){
+          const l=a[i-r*d],right=a[i+r*d];
+          if(p-Math.max(l,right)<16||Math.abs(l-right)>19||Math.abs(l-base)>15||Math.abs(right-base)>15)continue;
+          votes++;total+=(l+right)/2;break;
+        }
+      }
+      if(votes>=2)out[i]=Math.round(p+(total/votes-p)*amount/100);
+    }
+  }
+}
+
+// Narrow lettering may sit in a quiet patch surrounded by bold strokes.
+// Veto proposed light removals if a wider sample spans two large tone groups.
+function protectPrint(a,w,h,out){
+  for(let y=6;y<h-6;y++)for(let x=6;x<w-6;x++){
+    const i=y*w+x;
+    if(out[i]>=a[i])continue;
+    let edges=0;
+    // Count abrupt changes away from the central stroke. Require a
+    // sustained change, not a single high sample or a smooth ramp.
+    for(let v=-24;v<=24;v+=4)for(let u=-24;u<=24;u+=4){
+      if(Math.max(Math.abs(u),Math.abs(v))<12)continue;
+      const xx=x+u,yy=y+v;
+      if(xx<4||xx>=w-4||yy<4||yy>=h-4)continue;
+      const j=yy*w+xx;
+      for(const d of [1,w]){
+        const l=a[j-3*d],r=a[j+3*d];
+        if(Math.abs(l-r)>42&&Math.abs(l-a[j-4*d])<16&&Math.abs(r-a[j+4*d])<16)edges++;
+      }
+    }
+    if(edges>=14)out[i]=a[i];
+  }
 }
 
 // Test nearby repeats in the two image axes, which also catches diagonal
@@ -265,15 +351,24 @@ function tracks(a,w,h,allow,amount,out,both){
             const idx=i-gap*along+(q-pos)*d;
             if(!anchors[idx]||Math.abs(anchors[idx]-13-slope)>3)continue;
             if(gap<=24)break search;
-            let hits=0;
-            const link=[];
-            for(let k=12;k<=gap-12;k++){
-              const offset=-k*along+Math.round((q-pos)*k/gap)*d;
-              const j=i+offset;
-              if(Math.min(a[j-d*3],a[j+d*3])-Math.min(a[j],a[j-d],a[j+d])>=9)hits++;
-              link.push(offset);
+            // Let a weak section bow slightly between fixed anchors. Prefer
+            // straight links on ties; never widen the actual write brush.
+            let link=null,score=0;
+            for(const bend of gap>=36?[0,-1,1,-2,2]:[0]){
+              let hits=0,centered=0;
+              const path=[];
+              for(let k=12;k<=gap-12;k++){
+                const arc=4*k*(gap-k)/(gap*gap);
+                const offset=-k*along+Math.round((q-pos)*k/gap+bend*arc)*d;
+                const j=i+offset,side=Math.min(a[j-3*d]+a[j-4*d],a[j+3*d]+a[j+4*d])/2;
+                if(side-Math.min(a[j],a[j-d],a[j+d])>=9)hits++;
+                if(side-a[j]>=9)centered++;
+                path.push(offset);
+              }
+              const support=hits*3+centered-2*Math.abs(bend);
+              if(hits>=path.length*.72&&support>score){score=support;link=path;}
             }
-            if(hits>=link.length*.72)best=best.concat(link);
+            if(link)best=best.concat(link);
             break search;
           }
         }
