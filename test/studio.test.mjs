@@ -5,6 +5,68 @@ import {readFileSync,readdirSync} from 'node:fs';
 const w=80,h=64,n=w*h, gray=f=>Uint8ClampedArray.from({length:n*4},(_,i)=>i%4===3?255:f((i>>2)%w,Math.floor(i/4/w)));
 const blank=new Uint8Array(n), src=gray(x=>x===28?236:95);
 const run=(a,mask,options)=>restore(a,w,h,mask,options).pixels;
+
+test('clean: light and dark spots of several sizes on the same scan, including colored dust',()=>{
+ const mask=blank.map(()=>1),damage=gray((x,y)=>120+Math.round(.3*(x-40)));
+ const spots=[[14,19,0],[38,16,1],[62,16,2],[15,43,3],[39,45,4],[63,42,5]];
+ for(const flip of [0,1]){
+  const img=damage.slice();
+  for(const [x,y,r] of spots)for(let v=-r;v<=r;v++)for(let u=-r;u<=r;u++){
+   if(u*u+v*v<=r*r)img.set((r+flip)%2?[25,34,56]:[247,220,200],4*((y+v)*w+x+u));
+  }
+  const result=restore(img,w,h,mask,{mode:'clean',amount:100});
+  for(let j=0;j<4*n;j++)assert.ok(Math.abs(result.pixels[j]-damage[j])<=3,`channel ${j}: ${result.pixels[j]} vs ${damage[j]}`);
+  const partial=mask.map((v,i)=>i%w<40?1:0);
+  const cropped=run(img,partial,{mode:'clean',amount:100});
+  for(let j=0;j<4*n;j++)assert.equal(cropped[j],partial[j>>2]?result.pixels[j]:img[j]);
+  assert.deepEqual(run(img,mask,{mode:'clean',amount:0}),img);
+ }
+});
+
+test('clean: opposing short fine scratches on a textured ramp; do not cross a clean step',()=>{
+ const m=blank.map(()=>1);
+ for(const tilt of [-.65,-.18,0,.45,.9])for(const turn of [false,true]){
+  const path=x=>Math.round(32+tilt*(x-40));
+  const val=(x,y)=>100+Math.round(.65*y)+(x*19+y*13)%7;
+  for(const sign of [1,-1]){
+   const create=f=>gray((x,y)=>turn?f(y,x):f(x,y));
+   const orig=create(val),img=create((x,y)=>val(x,y)+(x>=28&&x<=51&&Math.abs(y-path(x))<=1?sign*(y===path(x)?51:19):0));
+   const step=create((x,y)=>y>=path(x)?140:90);
+   assert.equal(restore(step,w,h,m,{mode:'clean'}).changed,0);
+   const out=run(img,m,{mode:'clean',amount:100});
+   let residual=0;
+   for(let i=0;i<4*n;i+=4){
+    if(orig[i]===img[i])assert.equal(out[i],orig[i]);
+    else residual+=Math.abs(out[i]-orig[i]);
+   }
+   assert.ok(residual<440,`tilt=${tilt}, turn=${turn}, sign=${sign}: ${residual}`);
+  }
+ }
+});
+
+test('clean: do not touch printed dots, rotated ruling, rails or thick uniform strips',()=>{
+ const mask=blank.map(()=>1);
+ for(const spacing of [3,6,12,16,24])for(const slope of [0,1,-.25]){
+  for(const f of [(x,y,z)=>x%spacing===0&&y%spacing===0,(x,y,z)=>z%spacing===0,
+    (x,y,z)=>Math.abs(z)===Math.ceil(spacing/2),(x,y,z)=>z>=0&&z<spacing]){
+   const a=gray((x,y)=>f(x,y,y-Math.round(32+(x-40)*slope))?197:90);
+   assert.equal(restore(a,w,h,mask,{mode:'clean'}).changed,0,`${spacing} ${slope} ${f}`);
+  }
+ }
+});
+
+test('clean: paired diagonal rails near a corner and long connected edges are not dust',()=>{
+ const width=136,height=111,len=width*height,mask=new Uint8Array(len).fill(1);
+ for(const offset of [23,24]){
+  const img=new Uint8ClampedArray(len*4).fill(255);
+  for(let i=0;i<len;i++){
+   const d=Math.floor(i/width)-Math.round((i%width-68)*-.67)-50;
+   img.fill(d===0||d===offset?184:90,4*i,4*i+3);
+  }
+  assert.deepEqual(restore(img,width,height,mask,{mode:'clean'}).pixels,img);
+ }
+});
+
 test('focus strip seams and RGB shifts match an independently placed crop',()=>{
  const width=63,height=386,random=new Uint8ClampedArray(width*height*4).fill(255);
  for(let i=0;i<width*height;i++){
@@ -427,6 +489,17 @@ test('pencil reaches the far bank independently on each side near all four margi
   }
  }
 });
+for(const mode of ['normal','dark','line','mixed'])test(`${mode}: tone and warmth preserve legacy pencil donor selection`,()=>{
+ const img=new Uint8ClampedArray(16*16*4).fill(255),mask=new Uint8Array(16*16);
+ const at=(x,y)=>y*16+x;
+ for(let i=0;i<mask.length;i++)img.fill(i<8*16?60:180,4*i,4*i+3);
+ for(const [x,y,v] of [[9,7,61],[7,6,120],[7,9,121]])img.set([v,v,v],4*at(x,y));
+ for(const y of [7,8])for(const x of [7,8])mask[at(x,y)]=2;
+ const {pixels}=restore(img,16,16,mask,{mode,painted:true,tone:41,warm:22,amount:100});
+ const j=4*at(7,7);
+ assert.deepEqual([...pixels.slice(j,j+3)],[55,51,47]);
+});
+
 test('pencil accepts asymmetric diagonal donors but never wraps to another row',()=>{
  for(const dx of [-1,1])for(const dy of [-1,1]){
   const x=dx>0?6:w-7,y=dy>0?6:h-7,i=y*w+x,d=dy*w+dx;

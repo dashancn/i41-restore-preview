@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-focus/':'https://studio.invalid/i41-restore-preview/studio-focus/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-clean/':'https://studio.invalid/i41-restore-preview/studio-clean/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -30,8 +30,8 @@ try{
  const load=async input=>{await $('file').setInputFiles(input);await page.waitForSelector('#run:enabled');};
  const run=async()=>{await $('run').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
  const exportFile=async (name,maskPNG)=>{const d=page.waitForEvent('download');await $('save').click();const dl=await d;await dl.saveAs(`${dir}/${name}-${mobile}.png`);assert.equal(dl.suggestedFilename(),'i41-restored.png');
-  if(['scratch','exclude','mend'].includes(name)){
-   const decoded=await page.evaluate(async ([data,mask,original])=>{
+  if(['scratch','exclude','mend','spots'].includes(name)){
+   const decoded=await page.evaluate(async ([data,mask,original,name])=>{
     const read=async data=>{
      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
      const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
@@ -40,6 +40,13 @@ try{
      return g.getImageData(0,0,c.width,c.height);
     };
     const result=await read(data),at=(x,y)=>result.data[4*(y*result.width+x)];
+    if(name==='spots'){
+     const canvas=document.getElementById('image');
+     if(result.width!==canvas.width||result.height!==canvas.height)throw Error('Spots export dimensions differ from preview');
+     const preview=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+     for(let j=0;j<result.data.length;j++)if(result.data[j]!==preview.data[j])throw Error(`Spots export differs from preview at byte ${j}`);
+     return [result.width,result.height,at(88,90),at(252,90),at(170,90)];
+    }
     if(mask){
      const area=await read(mask),src=await read(original);let excluded=0;
      for(let j=0;j<src.data.length;j+=4)if(area.data[j+3]<128){
@@ -49,10 +56,29 @@ try{
      if(!excluded)throw Error('Missing exclusion');
     }
     return [result.width,result.height,at(200,160),at(200,30),at(70,160)];
-   },[readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'),maskPNG,fixture]);
-   assert.deepEqual(decoded,name==='mend'?[400,320,125,125,94]:name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
+   },[readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'),maskPNG,fixture,name]);
+   if(name==='spots')assert.deepEqual(decoded,[400,320,104,138,120]);
+   else assert.deepEqual(decoded,name==='mend'?[400,320,125,125,94]:name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
   }
  };
+ // Independent default catches both spot polarities, with no global sliders.
+ const dust=await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=400;c.height=320;const g=c.getContext('2d');
+  g.fillStyle='#787878';g.fillRect(0,0,400,320);
+  for(const [x,color] of [[88,'#202020'],[252,'#dcdcdc']]){
+   g.fillStyle=color;g.beginPath();g.arc(x,90,4,0,2*Math.PI);g.fill();
+  }
+  return c.toDataURL().split(',')[1];
+ });
+ await load({name:'spots.png',mimeType:'image/png',buffer:Buffer.from(dust,'base64')});
+ assert.equal(await $('mode').inputValue(),'clean');
+ await $('all').click();await page.waitForSelector('#save:enabled');
+ assert.deepEqual(await $('image').evaluate(c=>[88,252,170].map(x=>c.getContext('2d').getImageData(x,90,1,1).data[0])),[104,138,120]);
+ await fit();await shot('spots');await exportFile('spots');
+ await $('mode').selectOption('normal');assert.ok(await $('save').isDisabled());
+ await $('run').click();await page.waitForSelector('#run:enabled');
+ assert.match(await $('status').textContent(),/没有明显变化/);assert.ok(await $('save').isDisabled());
+ assert.equal(await $('image').evaluate(c=>c.getContext('2d').getImageData(88,90,1,1).data[0]),32);
  // Defocus is independent of the white-scratch mask and sharpening.
  const soft=await page.evaluate(()=>{
   const c=document.createElement('canvas');c.width=320;c.height=240;
@@ -88,6 +114,7 @@ try{
  assert.equal(await page.locator('#mode option[value=mixed]').count(),1);
  await $('amount').press('Home');await $('all').click();assert.ok(await $('undo').isDisabled());
  await $('amount').press('End');await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
+ await $('mode').selectOption('normal');
  const whole=async()=>{await $('all').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
  await whole();assert.deepEqual(await pair(),[125,125]);assert.match(await $('status').textContent(),/整张/);
  // Compose an automatic full selection with one pencil dab on the dark
@@ -141,6 +168,7 @@ try{
  ]);
  // An automatic selection must never cover a surviving direct fill, even mid-drag.
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
+ await $('mode').selectOption('normal');
  const inkAt=x=>$('mask').evaluate((c,x)=>[...c.getContext('2d').getImageData(x,160,1,1).data],x);
  const orange=[255,105,0,255],teal=[0,229,206,255];
  const enclose=async center=>{
@@ -223,6 +251,9 @@ try{
   await load(real('151356-web'));await $('tone').press('End');await run();await shot('portrait');await exportFile('portrait');
   await load(real('160087-print'));await $('refocus').click();
   await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('native');
+  await $('zero').click();await whole();await exportFile('clean');await shot('clean');
+  await $('refocus').click();await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('both');
+  await $('clear').click();await $('mode').selectOption('normal');
   await $('zero').click();await $('fit').click();await $('rect').click();
   const box=await $('mask').boundingBox();const xy=(x,y)=>[box.x+box.width*x/2589,box.y+box.height*y/3400];
   await page.mouse.move(...xy(540,550));await page.mouse.down();await page.mouse.move(...xy(810,850),{steps:10});await page.mouse.up();

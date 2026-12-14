@@ -83,7 +83,7 @@ function repeats(a,w,i,threshold){
 
 // Dense, irregular scuffs contaminate the average around a single dot.
 // Estimate the paper from the lower half of a small source histogram.
-function scuffs(a,w,h,allow,amount,out,dirs){
+function scuffs(a,w,h,allow,amount,out,dirs,extended=false){
   const bins=new Uint16Array(256);
   for(let y=12;y<h-12;y+=5)for(let x=12;x<w-12;x+=5){
     bins.fill(0);
@@ -91,7 +91,7 @@ function scuffs(a,w,h,allow,amount,out,dirs){
     let level=0,count=bins[0];
     function quantile(rank){while(count<rank)count+=bins[++level];return level;}
     const floor=quantile(12),paper=quantile(220),median=quantile(313),bright=quantile(580);
-    if(paper-floor<5||paper-floor>20||median-paper>10||bright-paper<18||bright-paper>60)continue;
+    if(paper-floor<5||paper-floor>20||median-paper>10||bright-paper<(extended?14:18)||bright-paper>60)continue;
     // Avoid extending cleanup into print or facial highlights on a
     // busy wider background. The histogram itself may miss those edges.
     let shadows=0,high=0;
@@ -115,12 +115,14 @@ function scuffs(a,w,h,allow,amount,out,dirs){
       }
       if(dark>3||hot>4)dense=false;
     }
+    // The extended pass uses a nearer halo and a separate strong-edge veto.
+    if(extended&&shadows<=2&&high<=3&&paper-floor>=8&&peak>=29&&median-paper<=8&&paper-floor+peak>=40)dense=true;
     if(!dense&&(shadows>4||high>5||peak<44||bright-paper<22))continue;
     if(repeats(a,w,y*w+x,paper+20))continue;
     const base=paper+2;
     for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
       const i=(y+v)*w+x+u,p=a[i];
-      if(!allow[i]||p-base<(dense?12:22)||out[i]!==p)continue;
+      if(!allow[i]||p-base<(dense?(extended?10:12):22)||out[i]!==p)continue;
       let votes=0,total=0;
       for(const d of dirs){
         for(let r=2;r<=5;r++){
@@ -302,7 +304,7 @@ function bands(a,w,h,allow,amount,out){
 
 // Fit a short near-straight segment to the centre of a dark or light scratch.
 // Score on immutable luminance; let weak ends borrow evidence from the core.
-function tracks(a,w,h,allow,amount,out,both){
+function tracks(a,w,h,allow,amount,out,both,guardEnds=false){
   const ridge=new Int8Array(a.length),anchors=new Uint8Array(a.length);
   for(const d of [1,w]){
     const along=d===1?w:1,paths=[];
@@ -367,6 +369,8 @@ function tracks(a,w,h,allow,amount,out,both){
       // for another line following this segment at a nearly fixed distance.
       const tilt=paths.indexOf(best)-12;
       let paired=false;
+      // Partial rails near the frame have fewer visible samples.
+      const railHits=guardEnds&&Math.min(axis,length-1-axis,pos,limit-1-pos)<26?11:18;
       for(let shift=-40;shift<=40&&!paired;shift++){
         if(Math.abs(shift)<7)continue;
         let matches=0;
@@ -376,7 +380,7 @@ function tracks(a,w,h,allow,amount,out,both){
           const j=i+delta,across=pos+Math.round(k*tilt/12)+shift;
           if(across<5||across>=limit-5)continue;
           const t=j+shift*d;
-          if(Math.max(s*ridge[t-d],s*ridge[t],s*ridge[t+d])>=14&&++matches>=18){paired=true;break;}
+          if(Math.max(s*ridge[t-d],s*ridge[t],s*ridge[t+d])>=14&&++matches>=railHits){paired=true;break;}
         }
       }
       if(paired)continue;
@@ -451,6 +455,221 @@ function tracks(a,w,h,allow,amount,out,both){
         }
       }
     }
+  }
+  return out;
+}
+
+// Screen for structured backgrounds on the immutable source, away from
+// the candidate. Texture and ink often have many strong transitions.
+function clutter(a,w,h,i,level=30,limit=10){
+  const x=i%w,y=Math.floor(i/w);
+  let edges=0;
+  for(let v=-16;v<=16;v+=3)for(let u=-16;u<=16;u+=3){
+    if(Math.max(Math.abs(u),Math.abs(v))<=7||x+u<1||x+u>=w-1||y+v<1||y+v>=h-1)continue;
+    const j=i+u+v*w;
+    if(Math.max(Math.abs(a[j-1]-a[j+1]),Math.abs(a[j-w]-a[j+w]))>=level&&++edges>=limit)return true;
+  }
+  return false;
+}
+
+
+// Use a rolling mean only to propose connected islands. Neither a strong
+// edge nor a dark neighbour is by itself evidence of a spot.
+function islands(a,w,h,out){
+  const mark=new Int8Array(a.length),cols=new Int32Array(w);
+  const r=Math.min(8,(Math.min(w,h)-1)>>1),span=2*r+1;
+  for(let y=0;y<h;y++){
+    let sum=0;
+    for(let x=0;x<w;x++){
+      const i=y*w+x;
+      cols[x]+=a[i]-(y>=span?a[i-span*w]:0);
+      sum+=cols[x]-(x>=span?cols[x-span]:0);
+      if(x<2*r||y<2*r)continue;
+      const j=i-r*(w+1),v=a[j]-sum/(span*span);
+      if(Math.abs(v)>=13)mark[j]=v>0?1:-1;
+    }
+  }
+  const offsets=[1,-1,w,-w,w-1,w+1,-w-1,1-w],queue=new Int32Array(160);
+  for(let i=0;i<a.length;i++){
+    const s=mark[i];
+    if(Math.abs(s)!==1)continue;
+    let x0=w,x1=0,y0=h,y1=0,n=1,ok=true,peak=0;
+    queue[0]=i;mark[i]=s*2;
+    for(let k=0;k<n;k++){
+      const j=queue[k],x=j%w,y=Math.floor(j/w);
+      x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1);
+      peak=Math.max(peak,s*(a[j]-a[i]));
+      for(let t=0;t<8;t++){
+        const q=j+offsets[t];
+        if(mark[q]===3*s)ok=false;
+        if(mark[q]!==s)continue;
+        if(n===queue.length){ok=false;continue;}
+        queue[n++]=q;mark[q]=2*s;
+      }
+    }
+    // Tag every visited member of an oversized component to reject its
+    // remaining pieces as well. Never truncate it into several small dots.
+    for(let k=0;k<n;k++)mark[queue[k]]=3*s;
+    const dx=x1-x0+1,dy=y1-y0+1;
+    if(!ok||dx>13||dy>13||dx*dy>n*2||Math.max(dx,dy)>Math.min(dx,dy)*2+1||
+       x0<=r||x1>=w-1-r||y0<=r||y1>=h-1-r)continue;
+    // Compare a closed rim to the strongest signed core. Dark/light pairs
+    // at a step cannot substitute for a consistent surrounding background.
+    let sum=0,count=0,low=255,high=0,rough=0;
+    for(let y=y0-2;y<=y1+2;y++)for(let x=x0-2;x<=x1+2;x++){
+      if(y>y0-2&&y<y1+2&&x>x0-2&&x<x1+2)continue;
+      const j=y*w+x,v=a[j];
+      low=Math.min(low,v);high=Math.max(high,v);sum+=v;count++;
+      rough+=Math.abs(v-a[j+1])+Math.abs(v-a[j+w]);
+    }
+    const bg=sum/count,diff=s*(a[i]-bg)+peak;
+    if(diff<23||diff<1.05*(high-low)||high-low>46||rough>count*19)continue;
+    // A row of dots can look like dust. Require a second matching gap
+    // along the same axis or agreement on both axes of a dot screen.
+    const cx=(x0+x1)>>1,cy=(y0+y1)>>1,mid=cy*w+cx;
+    let periodic=false;
+    for(let pitch=Math.max(dx,dy)+1;pitch<=24;pitch++){
+      let hits=0;
+      for(const d of [1,-1,w,-w]){
+        const steps=d===1?w-1-cx:d===-1?cx:d===w?h-1-cy:cy;
+        if(pitch>steps||Math.abs(a[mid+d*pitch]-a[mid])>6||Math.abs(a[mid+d*(pitch>>1)]-bg)>15)continue;
+        hits++;
+        if(steps>=2*pitch&&Math.abs(a[mid+2*d*pitch]-a[mid])<=6)hits++;
+      }
+      if(hits>=2){periodic=true;break;}
+    }
+    if(periodic)continue;
+    if(clutter(a,w,h,mid))continue;
+    for(let k=0;k<n;k++){
+      const j=queue[k],x=j%w,y=Math.floor(j/w);
+      const left=a[y*w+x0-2],right=a[y*w+x1+2];
+      const top=a[(y0-2)*w+x],bottom=a[(y1+2)*w+x];
+      const across=left+(right-left)*(x-x0+2)/(dx+3);
+      const down=top+(bottom-top)*(y-y0+2)/(dy+3);
+      const base=(across+down)*.5;
+      if((a[j]-base)*s>=9)out[j]=Math.round(base);
+    }
+  }
+}
+
+// Short scratches can bend and change width. Score opposed ridges rather
+// than a raw brightness run, so a simple step contributes no evidence.
+function streaks(a,w,h,out){
+  const ridge=new Int8Array(a.length);
+  for(const d of [1,w]){
+    const along=d===1?w:1,length=d===1?h:w,width=d===1?w:h;
+    const paths=[];
+    for(let slope=-8;slope<=8;slope++){
+      const path=[];
+      for(let k=-8;k<=8;k++)path.push(k*along+Math.round(slope*k/8)*d);
+      paths.push(path);
+    }
+    ridge.fill(0);
+    for(let axis=6;axis<length-6;axis++)for(let pos=6;pos<width-6;pos++){
+      const i=axis*along+pos*d,v=a[i],l=a[i-4*d],r=a[i+4*d];
+      const s=v>l?1:-1,peak=Math.min(s*(v-l),s*(v-r));
+      if(peak<10||Math.abs(l-r)>38||s*v<Math.max(s*a[i-d],s*a[i+d]))continue;
+      if(Math.abs(a[i-5*d]-l)+Math.abs(a[i+5*d]-r)>34)continue;
+      ridge[i]=s*Math.min(90,peak);
+    }
+    for(let axis=14;axis<length-14;axis+=3)for(let pos=14;pos<width-14;pos++){
+      const i=axis*along+pos*d,s=ridge[i]>0?1:-1;
+      if(s*ridge[i]<18)continue;
+      let score=0,best=null;
+      for(const path of paths){
+        let hits=0,total=0,exact=0;
+        for(let k=0;k<17;k++){
+          const j=i+path[k];
+          const v=Math.max(s*ridge[j],s*ridge[j-d]-5,s*ridge[j+d]-5);
+          if(s*ridge[j]>=10)exact++;
+          if(v>=8){hits++;total+=Math.min(40,v);}
+          else if(k-hits>=4)break;
+        }
+        if(hits>=13&&exact>=8&&total>score){best=path;score=total;}
+      }
+      if(score<265)continue;
+      let rough=0,span=0,paired=false;
+      for(const delta of best){
+        const j=i+delta;
+        if((d===1?j%w:Math.floor(j/w))<9||(d===1?j%w:Math.floor(j/w))>=width-9){rough=Infinity;break;}
+        span+=Math.abs(a[j-4*d]-a[j+4*d]);
+        for(const side of [d,-d])for(let t=5;t<=9;t++)rough+=Math.abs(a[j+t*side]-a[j+(t-1)*side]);
+      }
+      if(span>275||rough>1160||clutter(a,w,h,i))continue;
+      // Reject neighbouring rails and regularly spaced ruling.
+      const tilt=paths.indexOf(best)-8;
+      for(let off=-36;off<=36&&!paired;off++){
+        if(Math.abs(off)<5)continue;
+        let count=0;
+        for(let k=-22;k<=22;k++){
+          if(axis+k<6||axis+k>=length-6)continue;
+          const delta=k*along+Math.round(tilt*k/8)*d;
+          const j=i+delta,p=pos+Math.round(tilt*k/8)+off;
+          if(p>=5&&p<width-5&&Math.max(s*ridge[j+(off-1)*d],s*ridge[j+off*d],s*ridge[j+(off+1)*d])>=12&&++count>=7){paired=true;break;}
+        }
+      }
+      if(paired)continue;
+      for(const delta of best){
+        let j=i+delta;
+        if(s*ridge[j-d]>s*ridge[j]+5)j-=d;
+        else if(s*ridge[j+d]>s*ridge[j]+5)j+=d;
+        const l=(a[j-4*d]+a[j-5*d])*.5,r=(a[j+4*d]+a[j+5*d])*.5;
+        if(Math.abs(l-r)>34||Math.abs(a[j-4*d]-a[j-5*d])+Math.abs(a[j+4*d]-a[j+5*d])>28)continue;
+        const flank=Math.max(s*l,s*r);
+        // A flat wide stroke is more likely print than a scratch.
+        if((a[j]===a[j-d]&&a[j]===a[j+d])||(a[j]===a[j+d]&&a[j]===a[j+2*d])||
+           (a[j]===a[j-d]&&a[j]===a[j-2*d]))continue;
+        if(s*a[j]-flank<10)continue;
+        for(let k=-2;k<=2;k++){
+          const u=j+k*d,base=(l+r)/2+k*(r-l)/9;
+          if(s*a[u]-flank<(Math.abs(k)===2?12:7))continue;
+          out[u]=Math.round(base);
+        }
+      }
+    }
+  }
+}
+
+// Construct proposals independently of selection, then gate each final
+// write. Use pairs close to the estimated background tone to
+// estimate chroma; every sample comes from the original, never a fill.
+export function clearMarks(a,w,h,allow,amount,src,pixels){
+  const out=a.slice(),dirs=[1,w,w+1,w-1];
+
+  tracks(a,w,h,allow,100,out,true,true);
+  for(let i=0;i<a.length;i++)if(Math.abs(out[i]-a[i])<7)out[i]=a[i];
+  scuffs(a,w,h,allow,100,out,dirs,true);
+  protectPrint(a,w,h,out);
+  // Suppress old long-track and paper candidates inside dense high-contrast detail.
+  for(let i=0;i<a.length;i++)if(out[i]!==a[i]&&clutter(a,w,h,i,48,11))out[i]=a[i];
+  streaks(a,w,h,out);
+  for(let y=6;y<h-6;y++)for(let x=6;x<w-6;x++){
+    const i=y*w+x;
+    if(out[i]!==a[i]&&plateau(a,i,w))out[i]=a[i];
+  }
+  islands(a,w,h,out);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,base=out[i];
+    if(base===a[i])continue;
+    if(!allow[i]){out[i]=a[i];continue;}
+    let best=Infinity,p=0,q=0,t=0;
+    for(const d of dirs){
+      const left=Math.min(15,d===w?Infinity:d===w-1?w-1-x:x,d===1?Infinity:y);
+      const right=Math.min(15,d===w?Infinity:d===w-1?x:w-1-x,d===1?Infinity:h-1-y);
+      let l=1,r=1;
+      while(l<=left&&Math.abs(a[i-l*d]-base)>12)l++;
+      while(r<=right&&Math.abs(a[i+r*d]-base)>12)r++;
+      if(l>left||r>right)continue;
+      const cost=l+r+Math.abs(a[i-l*d]-a[i+r*d])*.5;
+      if(cost<best){best=cost;p=i-l*d;q=i+r*d;t=l/(l+r);}
+    }
+    for(let c=0;c<3;c++){
+      const j=4*i+c,lo=src[4*p+c]-a[p],hi=src[4*q+c]-a[q];
+      const color=best===Infinity?src[j]-a[i]:lo+(hi-lo)*t;
+      pixels[j]=src[j]+(base+color-src[j])*amount/100;
+    }
+    const j=i*4;
+    out[i]=(19595*pixels[j]+38470*pixels[j+1]+7471*pixels[j+2]+32768)>>>16;
   }
   return out;
 }

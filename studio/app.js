@@ -55,7 +55,7 @@ function reset(){
   source=null;result=null;original=false;guide=false;pencilSize=6;$('size').max=800;strokes=[];tool='brush';
   image.width=image.height=mask.width=mask.height=1;
   for(const id of sliders)$(id).value=0;
-  $('mode').value='normal';$('amount').value=82;$('fit').textContent='适应';$('size').value=22;sync();
+  $('mode').value='clean';$('amount').value=82;$('fit').textContent='适应';$('size').value=22;sync();
 }
 function finish(j,message,error=false){
   if(job!==j)return;
@@ -105,7 +105,7 @@ async function load(file){
 $('file').onchange=e=>{const file=e.target.files[0];e.target.value='';load(file);};
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();if(!source)load(e.dataTransfer.files[0]);else if(!job)say('请先保存结果，再点击更换照片。');};
 for(const id of sliders)$(id).oninput=()=>edit();
-$('amount').oninput=$('mode').onchange=()=>edit(['line','mixed'].includes($('mode').value)?'可能误删发丝、文字或建筑细线，建议框选划痕后预览。':'去痕设置已变更，请重新预览。');
+$('amount').oninput=$('mode').onchange=()=>edit(['clean','line','mixed'].includes($('mode').value)?'可能误删发丝、文字或建筑细线，建议框选划痕后预览。':'去痕设置已变更，请重新预览。');
 $('size').oninput=()=>{
   if(tool==='mend')pencilSize=+$('size').value;else selectionSize=+$('size').value;
   $('size').nextElementSibling.value=$('size').value;};
