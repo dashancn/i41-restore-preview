@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-clean/':'https://studio.invalid/i41-restore-preview/studio-clean/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-patina/':'https://studio.invalid/i41-restore-preview/studio-patina/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -30,7 +30,7 @@ try{
  const load=async input=>{await $('file').setInputFiles(input);await page.waitForSelector('#run:enabled');};
  const run=async()=>{await $('run').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
  const exportFile=async (name,maskPNG)=>{const d=page.waitForEvent('download');await $('save').click();const dl=await d;await dl.saveAs(`${dir}/${name}-${mobile}.png`);assert.equal(dl.suggestedFilename(),'i41-restored.png');
-  if(['scratch','exclude','mend','spots'].includes(name)){
+  if(['scratch','exclude','mend','spots','wear'].includes(name)){
    const decoded=await page.evaluate(async ([data,mask,original,name])=>{
     const read=async data=>{
      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
@@ -40,11 +40,11 @@ try{
      return g.getImageData(0,0,c.width,c.height);
     };
     const result=await read(data),at=(x,y)=>result.data[4*(y*result.width+x)];
-    if(name==='spots'){
+    if(name==='spots'||name==='wear'){
      const canvas=document.getElementById('image');
-     if(result.width!==canvas.width||result.height!==canvas.height)throw Error('Spots export dimensions differ from preview');
+     if(result.width!==canvas.width||result.height!==canvas.height)throw Error('Export dimensions differ from preview');
      const preview=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
-     for(let j=0;j<result.data.length;j++)if(result.data[j]!==preview.data[j])throw Error(`Spots export differs from preview at byte ${j}`);
+     for(let j=0;j<result.data.length;j++)if(result.data[j]!==preview.data[j])throw Error(`Export differs from preview at byte ${j}`);
      return [result.width,result.height,at(88,90),at(252,90),at(170,90)];
     }
     if(mask){
@@ -57,11 +57,27 @@ try{
     }
     return [result.width,result.height,at(200,160),at(200,30),at(70,160)];
    },[readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'),maskPNG,fixture,name]);
-   if(name==='spots')assert.deepEqual(decoded,[400,320,104,138,120]);
+   if(name==='wear'){assert.ok(decoded[2]<98);assert.deepEqual(decoded.slice(3),[80,80]);}
+   else if(name==='spots')assert.deepEqual(decoded,[400,320,104,138,120]);
    else assert.deepEqual(decoded,name==='mend'?[400,320,125,125,94]:name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
   }
  };
- // Independent default catches both spot polarities, with no global sliders.
+ // The portrait shortcut handles a variable, soft-sided crease, even at the frame.
+ const wear=await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=400;c.height=320;const g=c.getContext('2d');
+  g.fillStyle='#505050';g.fillRect(0,0,400,320);
+  for(let x=0;x<400;x++)for(let k=-2;k<=2;k++){
+   const v=80+(k===0?38+x%21:Math.abs(k)===1?21:9);
+   g.fillStyle=`rgb(${v},${v},${v})`;g.fillRect(x,90+Math.round((x-88)*.25)+k,1,1);
+  }
+  return c.toDataURL().split(',')[1];
+ });
+ await load({name:'wear.png',mimeType:'image/png',buffer:Buffer.from(wear,'base64')});
+ assert.equal(await $('mode').inputValue(),'clean');
+ assert.equal(await $('portrait').count(),1);await $('portrait').click();await page.waitForSelector('#save:enabled');
+ assert.equal(await $('mode').inputValue(),'patina');assert.ok(await $('portrait').isDisabled());
+ await fit();await shot('wear');await exportFile('wear');
+ // The prior spot detector is still available without global adjustments.
  const dust=await page.evaluate(()=>{
   const c=document.createElement('canvas');c.width=400;c.height=320;const g=c.getContext('2d');
   g.fillStyle='#787878';g.fillRect(0,0,400,320);
@@ -251,7 +267,8 @@ try{
   await load(real('151356-web'));await $('tone').press('End');await run();await shot('portrait');await exportFile('portrait');
   await load(real('160087-print'));await $('refocus').click();
   await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('native');
-  await $('zero').click();await whole();await exportFile('clean');await shot('clean');
+  await $('zero').click();await $('portrait').click();await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('patina');await shot('patina');
+  await $('mode').selectOption('clean');await run();await exportFile('clean');await shot('clean');
   await $('refocus').click();await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('both');
   await $('clear').click();await $('mode').selectOption('normal');
   await $('zero').click();await $('fit').click();await $('rect').click();

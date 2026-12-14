@@ -6,6 +6,78 @@ const w=80,h=64,n=w*h, gray=f=>Uint8ClampedArray.from({length:n*4},(_,i)=>i%4===
 const blank=new Uint8Array(n), src=gray(x=>x===28?236:95);
 const run=(a,mask,options)=>restore(a,w,h,mask,options).pixels;
 
+test('patina: chipped pale creases cross textured dark cloth and reach the side of the frame',()=>{
+ const all=blank.map(()=>1);
+ for(const sign of [-1,1]){
+  const mid=x=>32+sign*Math.round(.26*(x-40)+Math.sin(x/11));
+  const cloth=gray((x,y)=>65+(x*19+y*23)%9);
+  const worn=cloth.slice();
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const j=4*(y*w+x),d=Math.abs(y-mid(x));
+   worn.fill(cloth[j]+(d>2?0:(d===2?8:d===1?21:35+x%39)*(x%16<2?.35:1)),j,j+3);
+  }
+  const result=run(worn,all,{mode:'patina'});
+  for(const [l,r] of [[0,7],[7,w-7],[w-7,w]]){
+   let before=0,after=0;
+   for(let x=l;x<r;x++)for(let y=mid(x)-2;y<=mid(x)+2;y++){
+    const j=(y*w+x)*4;before+=Math.abs(worn[j]-cloth[j]);after+=Math.abs(result[j]-cloth[j]);
+   }
+   assert.ok(after<before*.4,`${l}..${r}: ${after} / ${before}`);
+  }
+ }
+});
+
+test('patina: attenuate mottling and soft dark stains without dissolving a clean step',()=>{
+ const field=gray((x,y)=>x<41?121:188),all=blank.map(()=>1),worn=gray((x,y)=>field[4*(y*w+x)]+Math.round(6*Math.sin(.71*x+.32*y)+4*Math.cos(.7*y))-((x-18)**2+(y-39)**2<=10?21:0));
+ const clean=run(worn,all,{mode:'patina'});let before=0,after=0;
+ for(let i=0;i<n;i++){before+=Math.abs(worn[i*4]-field[i*4]);after+=Math.abs(clean[i*4]-field[i*4]);}
+ assert.ok(after<before*.52,`${after}/${before}`);
+ assert.ok(clean[4*(39*w+18)]>=114);
+ assert.deepEqual(run(field,all,{mode:'patina'}),field);
+});
+
+test('patina: do not erase highlights inside a dark rim or repeated light strokes',()=>{
+ const all=blank.map(()=>1);
+ for(const f of [
+  (x,y)=>Math.hypot(x-40,y-32)<8?Math.hypot(x-40,y-32)<2?200:62:145,
+  (x,y)=>(y+4)%9<2?176:80,
+  (x,y)=>x===40?197:86
+ ]){
+  const a=gray(f),b=run(a,all,{mode:'patina'});
+  assert.deepEqual(b,a);
+ }
+});
+
+test('patina: intact printed strokes on flat paper are not worn folds',()=>{
+ const all=blank.map(()=>1);
+ for(const gap of [7,10,15,32])for(const width of [1,2,3,4]){
+  const a=gray((x,y)=>y%gap<width?155:80);
+  assert.equal(restore(a,w,h,all,{mode:'patina'}).changed,0,`${gap},${width}`);
+ }
+});
+
+test('patina: partial RGB repair, zero strength and overlapping pencil with refocus',()=>{
+ const a=gray((x,y)=>101+(7*x+y)%15+(x===40?45:0));
+ for(let i=0;i<n;i++){a[i*4]+=25;a[i*4+2]-=15;}
+ const all=blank.map(()=>1),some=all.map((_,i)=>+(i%w<44)),options={mode:'patina',painted:true};
+ const whole=run(a,all,options),part=restore(a,w,h,some,options);
+ assert.deepEqual(run(a,all,{...options,amount:0}),a);
+ let count=0;
+ for(let i=0;i<n;i++){
+  let changed=false;
+  for(let j=4*i;j<4*i+4;j++){
+   assert.equal(part.pixels[j],some[i]?whole[j]:a[j]);
+   if(part.pixels[j]!==a[j])changed=true;
+  }
+  if(changed)count++;
+ }
+ assert.ok(count>0);assert.equal(count,part.local);assert.equal(count,part.changed);
+ const pencil=some.map((v,i)=>i%w===40?v|2:v),combo={...options,focus:75,tone:36,warm:22};
+ const base=run(a,some,combo),r=restore(a,w,h,pencil,combo);
+ assert.ok(r.local>0&&r.mended>0);assert.equal(r.automatic,44*h);
+ for(let i=0;i<base.length;i++)if(!(pencil[i>>2]&2))assert.equal(r.pixels[i],base[i]);
+});
+
 test('clean: light and dark spots of several sizes on the same scan, including colored dust',()=>{
  const mask=blank.map(()=>1),damage=gray((x,y)=>120+Math.round(.3*(x-40)));
  const spots=[[14,19,0],[38,16,1],[62,16,2],[15,43,3],[39,45,4],[63,42,5]];

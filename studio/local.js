@@ -673,3 +673,154 @@ export function clearMarks(a,w,h,allow,amount,src,pixels){
   }
   return out;
 }
+// Look for structural detail around (not just at) the candidate. A dark
+// surround with a bright core may be an eye reflection, not dust.
+function structure(a,w,h){
+  const guard=new Uint8Array(a.length);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x;let n=0;
+    for(let dy=-6;dy<=6;dy+=3)for(let dx=-6;dx<=6;dx+=3){
+      if(!(dx||dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+      const d=dy*w+dx;
+      if(Math.abs(a[i+d]-a[i+dy/3*w+dx/3])>27)n++;
+    }
+    // A compact stain can itself trigger every spoke. Check a wider
+    // ring before deciding that a larger feature is at risk.
+    if(n>1&&x>=7&&x+7<w&&y>=7&&y+7<h){
+      let lo=255,hi=0;
+      for(let k=-7;k<=7;k+=7)for(let j=-7;j<=7;j+=7){
+        if(!(j||k))continue;
+        const v=a[i+k*w+j];lo=Math.min(lo,v);hi=Math.max(hi,v);
+      }
+      if(hi-lo<22&&Math.abs(a[i]-(hi+lo)/2)<45)n=1;
+    }
+    guard[i]=Math.min(100,Math.max(0,n-1)*30);
+  }
+  return guard;
+}
+
+// Heavy wear on soft portraits. Seek agreement across opposing samples
+// rather than requiring an intact connected outline or a continuous track.
+function flakePass(a,w,h,r,out){
+  const t=Math.round(r*.5),dirs=[r,0,r,t,r,r,t,r,0,r,-t,r,-r,r,-r,t];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,v=a[i];
+    let light=0,dark=0,sum=0,weight=0,close=0,steep=0;
+    for(let k=0;k<16;k+=2){
+      const dx=dirs[k],dy=dirs[k+1];
+      if(x<Math.abs(dx)||x+Math.abs(dx)>=w||y<dy||y+dy>=h)continue;
+      const d=dy*w+dx,p=a[i-d],q=a[i+d];
+      const gap=Math.abs(p-q),delta=v-(p+q)*.5;
+      if(gap>24)steep++;
+      if(Math.abs(delta)<8&&gap<18)close++;
+      if(gap>25||Math.abs(delta)<gap*.5+6)continue;
+      if(delta>0)light++;else dark++;
+      const f=1/(6+gap);sum+=delta*f;weight+=f;
+    }
+    const need=Math.min(x,y,w-1-x,h-1-y)<r?1:4;
+    if(light+dark<need||(light&&dark)||close>2||steep>1)continue;
+    const delta=sum/weight;
+    if((delta>=10&&delta<=100)||(delta<=-12&&dark>=5&&delta>=-45))out[i]=Math.round(v-delta);
+  }
+}
+
+// A range-limited pyramid: after each step rebuild the guide from the
+// previous scale. Keep sharp transitions out of the paper estimate.
+function soften(a,w,h,r,limit,out){
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,v=a[i];let sum=0,weight=2,edges=0;
+    for(let dy=-r;dy<=r;dy+=r)for(let dx=-r;dx<=r;dx+=r){
+      if(!(dx||dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+      const d=a[i+dy*w+dx]-v;
+      if(Math.abs(d)>=limit){edges++;continue;}
+      const f=1-d*d/(limit*limit);
+      sum+=d*f;weight+=f;
+    }
+    out[i]=Math.round(v+sum/weight*Math.max(0,1-edges*.19));
+  }
+}
+
+// A worn fold has a variable peak and softer shoulders. Require those
+// profiles to follow a common path before overriding the detail guard.
+function folds(a,w,h,out,guard,peaks){
+  for(const d of [1,w]){
+    const step=d===1?w:1,length=d===1?h:w,limit=d===1?w:h;
+    peaks.fill(0);
+    for(let x=0;x<length;x++)for(let y=7;y<limit-7;y++){
+      const i=x*step+y*d,v=a[i],l=(a[i-6*d]+a[i-7*d])*.5,r=(a[i+6*d]+a[i+7*d])*.5;
+      if(v<a[i-d]||v<=a[i+d]||v-Math.max(l,r)<10||Math.abs(l-r)>32)continue;
+      if(Math.min(a[i-d]-l,a[i+d]-r)<3||Math.abs(a[i-6*d]-a[i-7*d])+Math.abs(a[i+6*d]-a[i+7*d])>21)continue;
+      peaks[i]=Math.round(v-(l+r)*.5);
+    }
+    for(let x=0;x<length;x++)for(let y=7;y<limit-7;y++){
+      const i=x*step+y*d;
+      if(!peaks[i])continue;
+      let ok=false;
+      for(let s=-8;s<=8&&!ok;s++){
+        let votes=0,strong=0;
+        for(let k=-16;k<=16;k+=2){
+          const p=y+Math.round(k*s/8);
+          if(x+k<0||x+k>=length||p<1||p>=limit-1)continue;
+          const j=(x+k)*step+p*d,hit=Math.max(peaks[j-d],peaks[j],peaks[j+d]);
+          if(hit)votes++;
+          if(hit>=23)strong++;
+        }
+        ok=votes>=8&&strong>=4;
+      }
+      if(!ok)continue;
+      let rough=0;
+      for(let k=-3;k<=3;k++){
+        if(x+k<0||x+k>=length)continue;
+        const u=i+k*step;
+        if(Math.abs(a[u-6*d]-a[i-6*d])>23||Math.abs(a[u+6*d]-a[i+6*d])>23)rough++;
+      }
+      if(rough>1)continue;
+      if(y>=11&&y+11<limit&&(Math.abs(a[i-6*d]-a[i-11*d])>14||Math.abs(a[i+6*d]-a[i+11*d])>14))continue;
+      const l=(a[i-6*d]+a[i-7*d])*.5,r=(a[i+6*d]+a[i+7*d])*.5;
+      for(let k=-4;k<=4;k++){
+        const j=i+k*d,base=l+(r-l)*(.5+k/13);
+        if(a[j]-Math.max(l,r)<3||a[j]-base>peaks[i]+3)continue;
+        out[j]=Math.round(base);guard[j]=0;
+      }
+    }
+  }
+}
+
+// Flat runs can be line art. Check on both sides of the center, including
+// runs that meet the frame, before accepting a large outlier correction.
+function flatRun(a,i,w,h){
+  const x=i%w,y=Math.floor(i/w);
+  for(let axis=0;axis<2;axis++){
+    const d=axis?w:1,at=axis?y:x,len=axis?h:w;
+    let l=0,r=0;
+    while(l<8&&l<at&&a[i-(l+1)*d]===a[i])l++;
+    while(r<8&&r+at+1<len&&a[i+(r+1)*d]===a[i])r++;
+    if(l+r>=8)return true;
+  }
+  return false;
+}
+
+export function patina(a,w,h,allow,amount,src,pixels){
+  const out=a.slice(),guard=structure(a,w,h);
+  const next=new Uint8Array(a.length);
+  flakePass(a,w,h,6,out);
+  flakePass(a,w,h,3,out);
+  for(let i=0;i<a.length;i++){
+    const diff=Math.abs(a[i]-out[i]);
+    if(guard[i]>=30&&diff>30)out[i]=a[i];
+    if(diff&&diff<25&&guard[i]<100)guard[i]=Math.min(guard[i],15);
+  }
+  folds(a,w,h,out,guard,next);
+  for(let i=0;i<a.length;i++)if(out[i]!==a[i]&&flatRun(a,i,w,h))out[i]=a[i];
+  soften(out,w,h,1,24,next);
+  soften(next,w,h,2,23,out);
+  soften(out,w,h,3,20,next);
+  soften(next,w,h,4,17,out);
+  for(let i=0;i<a.length;i++){
+    if(!allow[i]){out[i]=a[i];continue;}
+    const j=4*i,d=(out[i]-a[i])*amount/100*(1-guard[i]*.01);
+    for(let c=0;c<3;c++)pixels[j+c]=src[j+c]+d;
+    out[i]=(19595*pixels[j]+38470*pixels[j+1]+7471*pixels[j+2]+32768)>>>16;
+  }
+  return out;
+}
