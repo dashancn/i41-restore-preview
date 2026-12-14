@@ -82,11 +82,64 @@ function mend(pixels,src,area,w,h,amount){
   return {change,mended};
 }
 
-export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,mode='normal',painted=false}={}){
+// Damped Landweber inversion of a small, symmetric defocus kernel.
+// Each pass uses the same binomial PSF for prediction and backprojection.
+// Work on overlapping strips: two radius-3 filters per iteration.
+function refocus(y,w,h,strength){
+  const steps=6, rows=160, halo=6*steps, length=w*Math.min(h,rows+2*halo);
+  const guess=new Float32Array(length),tmp=new Float32Array(length),residual=new Float32Array(length);
+  const out=new Int8Array(y.length),rays=[1,-1,w,-w];
+  function blur(a,b,height){
+    for(let r=0;r<height;r++){
+      const start=r*w,end=start+w-1;
+      for(let i=start;i<=end;i++)tmp[i]=(20*a[i]+15*(a[Math.max(start,i-1)]+a[Math.min(end,i+1)])+
+        6*(a[Math.max(start,i-2)]+a[Math.min(end,i+2)])+a[Math.max(start,i-3)]+a[Math.min(end,i+3)])/64;
+    }
+    for(let r=0;r<height;r++){
+      const low=Math.min(r,1)*w,high=Math.min(height-1-r,1)*w;
+      const l2=Math.min(r,2)*w,h2=Math.min(height-1-r,2)*w;
+      const l3=Math.min(r,3)*w,h3=Math.min(height-1-r,3)*w;
+      for(let i=r*w;i<(r+1)*w;i++)b[i]=(20*tmp[i]+15*(tmp[i-low]+tmp[i+high])+
+        6*(tmp[i-l2]+tmp[i+h2])+tmp[i-l3]+tmp[i+h3])/64;
+    }
+  }
+  for(let row=0;row<h;row+=rows){
+    const first=Math.max(0,row-halo),last=Math.min(h,row+rows+halo),n=(last-first)*w,base=first*w;
+    guess.set(y.subarray(base,base+n));
+    for(let k=0;k<steps;k++){
+      blur(guess,residual,last-first);
+      for(let i=0;i<n;i++)residual[i]=y[base+i]-residual[i];
+      blur(residual,residual,last-first);
+      for(let i=0;i<n;i++)guess[i]+=1.45*residual[i];
+    }
+    // Only boost supported gradients. A single jump (hard edge, dust)
+    // or high-frequency noise is not evidence of optical blur.
+    for(let i=row*w;i<Math.min(h,row+rows)*w;i++){
+      const v=y[i],x=i%w,r=Math.floor(i/w);
+      let slope=0;
+      for(const step of rays){
+        if((step===1&&x+3>=w)||(step===-1&&x<3)||(step===w&&r+3>=h)||(step===-w&&r<3))continue;
+        const a=y[i+step]-v,b=y[i+3*step]-y[i+step];
+        if(a*b>0){
+          const mid=y[i+2*step]-v;
+          if(mid*a>0&&Math.abs(mid)>Math.abs(a))slope=Math.max(slope,Math.min(Math.abs(mid)*.65,Math.abs(b)));
+        }
+      }
+      if(!slope)continue;
+      const d=guess[i-base]-v,limit=Math.min(36,slope*3);
+      const rough=x&&x+1<w&&r&&r+1<h?Math.abs(4*v-y[i+1]-y[i-1]-y[i-w]-y[i+w]):0;
+      const gain=Math.min(1,slope/5,3*slope/(1+rough));
+      out[i]=Math.round(Math.max(-limit,Math.min(limit,d))*gain*strength/100);
+    }
+  }
+  return out;
+}
+
+export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amount=82,mode='normal',painted=false}={}){
   limits(w,h);
   const n=w*h;
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     typeof painted!=='boolean'||!['normal','dark','line','mixed'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     typeof painted!=='boolean'||!['normal','dark','line','mixed'].includes(mode)||![tone,noise,detail,focus,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
   const auto=painted?new Uint8Array(n):mask;
   const y=new Uint8Array(n);let selected=0,automatic=0;
@@ -102,11 +155,13 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,m
   }
   // Pixel count is bounded at decode. Selection coverage allocates no additional buffers.
   const repaired=automatic&&amount?clean(y,w,h,auto,mode,amount):y;
+  const lift=focus?refocus(repaired,w,h,focus):null;
   const delta=tone?curve(repaired):null, pixels=src.slice();
   let changed=0,local=0;
   for(let i=0,j=0;i<n;i++,j+=4){
     const v=repaired[i];let d=v-y[i];
     if(d)local++;
+    if(lift)d+=lift[i];
     if(delta)d+=delta[v]*tone/100;
     if((noise||detail)&&i>=w&&i<n-w&&i%w>0&&i%w<w-1){
       // Range-weighted cross filter; sharpen only within a limited intensity band.

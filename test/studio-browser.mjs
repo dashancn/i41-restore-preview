@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-mend/':'https://studio.invalid/i41-restore-preview/studio-mend/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-focus/':'https://studio.invalid/i41-restore-preview/studio-focus/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -53,6 +53,33 @@ try{
    assert.deepEqual(decoded,name==='mend'?[400,320,125,125,94]:name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
   }
  };
+ // Defocus is independent of the white-scratch mask and sharpening.
+ const soft=await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=320;c.height=240;
+  const g=c.getContext('2d');
+  for(let x=0;x<c.width;x++){
+   const p=Math.round(125+36*Math.sin(.57*x));g.fillStyle=`rgb(${p},${p},${p})`;g.fillRect(x,0,1,c.height);
+  }
+  return c.toDataURL().split(',')[1];
+ });
+ await load({name:'soft.png',mimeType:'image/png',buffer:Buffer.from(soft,'base64')});
+ assert.equal(await $('focus').count(),1);assert.equal(await $('focus').inputValue(),'0');
+ const focusError=()=>$('image').evaluate(c=>{
+  const data=c.getContext('2d').getImageData(0,0,320,240).data;
+  let error=0;
+  for(let i=0;i<data.length;i+=4)error+=(data[i]-125-55*Math.sin(.57*((i/4)%320)))**2;
+  return error;
+ });
+ const baseline=await focusError();
+ await $('refocus').click();await page.waitForSelector('#save:enabled');
+ assert.equal(await $('focus').inputValue(),'75');assert.equal(await $('detail').inputValue(),'0');
+ assert.ok(await $('all').isEnabled());assert.match(await $('status').textContent(),/去模糊/);
+ const improved=await focusError();assert.ok(improved<baseline*.45);await fit();await shot('focus');
+ await exportFile('focus');await $('compare').click();assert.equal(await focusError(),baseline);
+ await $('compare').click();await $('focus').press('ArrowLeft');assert.ok(await $('save').isDisabled());
+ await $('focus').press('ArrowRight');await run();assert.equal(await focusError(),improved);
+ await $('preset').click();assert.equal(await $('focus').inputValue(),'0');
+ await $('focus').press('End');await $('zero').click();assert.equal(await $('focus').inputValue(),'0');
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
  await $('run').click();assert.match(await $('status').textContent(),/涂|调/);
  const pair=()=>page.evaluate(()=>{const g=document.getElementById('image').getContext('2d');return [160,30].map(y=>g.getImageData(200,y,1,1).data[0]);});
@@ -183,6 +210,7 @@ try{
  await $('warm').press('ArrowRight');assert.equal(await $('warm').inputValue(),'1');
  const message=await noChange();assert.match(message,/整图.*未产生变化.*加大/);assert.doesNotMatch(message,/细痕|选区/);
  await $('tone').press('End');assert.match(await noChange(),/明暗范围不适合拉伸/);
+ await $('zero').click();await $('focus').press('End');assert.match(await noChange(),/去模糊未产生变化/);
  await load({name:'flat.png',mimeType:'image/png',buffer:Buffer.from(flat,'base64')});
  await $('mend').click();await dab();await $('erase').click();await dab();
  assert.equal(await $('mask').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>=128)),false);
@@ -193,7 +221,9 @@ try{
  if(!mobile&&process.env.TRIAL){
   const real=id=>process.env.TRIAL+'/inputs/'+id+'.jpg';
   await load(real('151356-web'));await $('tone').press('End');await run();await shot('portrait');await exportFile('portrait');
-  await load(real('160087-print'));await $('rect').click();
+  await load(real('160087-print'));await $('refocus').click();
+  await page.waitForSelector('#save:enabled',{timeout:35000});await exportFile('native');
+  await $('zero').click();await $('fit').click();await $('rect').click();
   const box=await $('mask').boundingBox();const xy=(x,y)=>[box.x+box.width*x/2589,box.y+box.height*y/3400];
   await page.mouse.move(...xy(540,550));await page.mouse.down();await page.mouse.move(...xy(810,850),{steps:10});await page.mouse.up();
   await run();console.log(await $('status').textContent());await exportFile('studio');await shot('studio');

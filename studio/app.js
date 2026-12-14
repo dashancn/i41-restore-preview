@@ -4,7 +4,7 @@ const image=$('image'), mask=$('mask'), stage=$('stage');
 const ctx=image.getContext('2d',{willReadFrequently:true}), ink=mask.getContext('2d',{willReadFrequently:true});
 const supported=!!(ctx&&ink&&window.Worker&&window.createImageBitmap&&window.PointerEvent&&image.toBlob&&Blob.prototype.arrayBuffer);
 const cap=(navigator.deviceMemory||4)>=8&&(navigator.hardwareConcurrency||2)>=4&&!matchMedia('(pointer: coarse)').matches?10000000:4000000;
-const sliders=['tone','noise','detail','warm'];
+const sliders=['tone','noise','detail','warm','focus'];
 let lastDownload,guide=false,pencilSize=6,selectionSize=22;
 let source,result,original=false,job,gesture,tool='brush',strokes=[],zoom=1,dx=0,dy=0;
 function say(text,error=false){$('status').classList.toggle('error',error);$('status').textContent=text;}
@@ -98,7 +98,7 @@ async function load(file){
     image.width=mask.width=w;image.height=mask.height=h;
     ctx.putImageData(data,0,0);
     source=data;selectionSize=$('size').value=Math.max(8,Math.min(300,Math.round(Math.min(w,h)*.04)));
-    finish(j,'点「整张试修」，也可框选任意大小的区域。');view(true);
+    finish(j,'轻微失焦点「一键变清晰」；去痕点「整张试修」或框选。');view(true);
   }catch(e){if(active(j)){reset();finish(j,e instanceof DOMException?'无法解码，请换用完整的 JPEG 或 PNG。':e.message,true);}}
   finally{bitmap?.close();}
 }
@@ -109,7 +109,7 @@ $('amount').oninput=$('mode').onchange=()=>edit(['line','mixed'].includes($('mod
 $('size').oninput=()=>{
   if(tool==='mend')pencilSize=+$('size').value;else selectionSize=+$('size').value;
   $('size').nextElementSibling.value=$('size').value;};
-$('preset').onclick=()=>{sliders.forEach((id,i)=>$(id).value=[55,22,15,0][i]);edit('已设置整图增强，点击预览修复。');};
+$('preset').onclick=()=>{sliders.forEach((id,i)=>$(id).value=[55,22,15,0,0][i]);edit('已设置整图增强，点击预览修复。');};
 $('zero').onclick=()=>{for(const id of sliders)$(id).value=0;edit('整图调整已关闭。');};
 for(const id of ['brush','rect','erase','mend','pan'])$(id).onclick=()=>{
   tool=id;
@@ -174,6 +174,11 @@ $('all').onclick=()=>{
   strokes.push({tool:'rect',size:1,points:[[0,0],[image.width,image.height]]});
   redraw();$('run').click();
 };
+$('refocus').onclick=()=>{
+  if(!source||job||gesture)return;
+  if(!+$('focus').value)$('focus').value=75;
+  $('run').click();
+};
 $('run').onclick=()=>{
   if(!source||job||gesture)return;
   const options=Object.fromEntries(sliders.map(id=>[id,+$(id).value]));options.mode=$('mode').value;options.amount=+$('amount').value;
@@ -206,6 +211,8 @@ $('run').onclick=()=>{
       if(data.error)return finish(j,data.error,true);
       if(!data.changed){
         if(options.painted&&options.amount)return finish(j,'未产生变化。请沿细痕涂窄一些，避开边缘后再试。',true);
+        if(options.focus&&!options.tone&&!options.noise&&!options.detail&&!options.warm&&!data.selected)
+          return finish(j,'去模糊未产生变化，可能缺少可增强的细节。原图已保留。',true);
         if(data.skippedTone)return finish(j,'明暗范围不适合拉伸，未产生变化。',true);
         if(global&&(!data.selected||!options.amount))return finish(j,'整图调整未产生变化，请加大调整幅度后重试。',true);
         return finish(j,'没有明显变化。请核对选区、痕迹深浅或力度，原图已保留。',true);
@@ -216,7 +223,7 @@ $('run').onclick=()=>{
         ctx.putImageData(output,0,0);result=output;
         const local=data.automatic?`${data.automatic===w*h?'整张':'选区'}去痕 ${data.local} 像素。`:'';
         const pencil=options.painted?`补痕 ${data.mended} 像素。`:'';
-        finish(j,`共修改 ${data.changed} 像素。${local}${pencil}${data.skippedTone?'已跳过明暗拉伸。':''}可移动对比，用补痕笔补残痕，或用画笔编辑。`);
+        finish(j,`共修改 ${data.changed} 像素。${options.focus?`整图去模糊强度 ${options.focus}。`:''}${local}${pencil}${data.skippedTone?'已跳过明暗拉伸。':''}可移动对比，用补痕笔补残痕，或用画笔编辑。`);
       }catch{result=null;finish(j,'无法显示结果，请使用较小的照片。',true);}
     };
     worker.postMessage({source:source.data,w,h,mask:area,options},[area.buffer]);

@@ -5,6 +5,46 @@ import {readFileSync,readdirSync} from 'node:fs';
 const w=80,h=64,n=w*h, gray=f=>Uint8ClampedArray.from({length:n*4},(_,i)=>i%4===3?255:f((i>>2)%w,Math.floor(i/4/w)));
 const blank=new Uint8Array(n), src=gray(x=>x===28?236:95);
 const run=(a,mask,options)=>restore(a,w,h,mask,options).pixels;
+test('focus strip seams and RGB shifts match an independently placed crop',()=>{
+ const width=63,height=386,random=new Uint8ClampedArray(width*height*4).fill(255);
+ for(let i=0;i<width*height;i++){
+  const level=Math.round(110+35*Math.cos(.45*i/width)+22*Math.sin(.8*(i%width)));
+  random.set([level-18,level,level+22],4*i);
+ }
+ const apply=a=>restore(a,width,a.length/(4*width),new Uint8Array(a.length/4),{focus:100}).pixels;
+ const full=apply(random);
+ for(const r of [160,320]){
+  const crop=apply(random.slice((r-52)*width*4,(r+52)*width*4));
+  assert.deepEqual(crop.slice(40*width*4,64*width*4),full.slice((r-12)*width*4,(r+12)*width*4));
+ }
+ for(let i=0;i<full.length;i+=4){
+  assert.equal(full[i+1]-full[i],18);assert.equal(full[i+2]-full[i+1],22);
+  assert.equal(full[i+3],255);assert.ok(Math.abs(full[i]-random[i])<=36);
+ }
+});
+test('focus leaves hard boundaries and isolated dust alone, limits flat noise',()=>{
+ for(const f of [(x,y)=>x+y<55?45:207,(x,y)=>x===40&&y===32?230:90,()=>123]){
+  const a=gray(f);assert.deepEqual(run(a,blank,{focus:100}),a);
+ }
+ let seed=5331;
+ const a=gray(()=>125+((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%11)-5);
+ const energy=p=>p.reduce((v,x,i)=>v+(i%4===3?0:(x-125)**2),0);
+ assert.ok(energy(run(a,blank,{focus:100}))<=1.07*energy(a));
+ for(const focus of [-1,101,13.5,'80',NaN,null])assert.throws(()=>run(src,blank,{focus}));
+});
+test('focus restores blurred structure beyond maximum sharpening with no selection',()=>{
+ for(const axis of [0,1,2]){
+  const wave=(x,y)=>axis===0?x:axis===1?y:(x+y)*Math.SQRT1_2;
+  const ref=gray((x,y)=>125+55*Math.sin(wave(x,y)*.57));
+  const soft=gray((x,y)=>125+36*Math.sin(wave(x,y)*.57)),copy=soft.slice();
+  const error=a=>a.reduce((s,p,i)=>s+(p-ref[i])**2,0);
+  const b=restore(soft,w,h,blank,{focus:75});
+  assert.ok(error(b.pixels)<error(run(soft,blank,{detail:100}))*.45);
+  assert.equal(b.selected,0);assert.equal(b.local,0);assert.equal(b.automatic,0);
+  assert.equal(b.changed,soft.filter((v,i)=>i%4===0&&v!==b.pixels[i]).length);
+  assert.deepEqual(soft,copy);assert.deepEqual(run(soft,blank,{focus:0}),soft);
+ }
+});
 test('immutable, explicit selection only, including rotated steps',()=>{
  const before=src.slice(), mask=blank.slice();mask.fill(255,20*w,36*w);
  for(const mode of ['normal','dark']){
@@ -342,7 +382,7 @@ test('automatic scope excludes pencil-only pixels even when the union covers the
 });
 test('full automatic scope and pixels outside the pencil survive combined global adjustments',()=>{
  const a=gray((x,y)=>x===40?220:50+x+((y*w+x)%3)*4);
- const mask=new Uint8Array(n).fill(1),opts={tone:70,noise:55,detail:65};
+ const mask=new Uint8Array(n).fill(1),opts={tone:70,noise:55,detail:65,focus:75};
  const base=restore(a,w,h,mask,opts);
  for(let y=0;y<h;y++)mask.fill(3,y*w+39,y*w+42);
  const result=restore(a,w,h,mask,{...opts,painted:true});
