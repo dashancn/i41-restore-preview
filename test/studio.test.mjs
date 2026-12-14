@@ -306,3 +306,127 @@ test('static release inventory, no upload or model path',()=>{
  assert.doesNotMatch(content,/fetch\(|sendBeacon|XMLHttpRequest|WebSocket|localStorage|indexedDB|innerHTML|\.onnx|\.wasm/);
  assert.match(readFileSync('studio/index.html','utf8'),/connect-src 'none'/);
 });
+test('protect full short strokes on either side of print at every sampling phase',()=>{
+ const mask=new Uint8Array(n).fill(1);
+ for(const mode of ['normal','mixed'])for(const t of [0,1])for(const side of [-1,1])for(let off=15;off<=23;off++){
+  const a=gray((x,y)=>{
+   const [u,v]=t?[y-32,x-40]:[x-40,y-32];
+   return u===0&&Math.abs(v)<=5?142:side*u>off?204:100;
+  });
+  assert.equal(restore(a,w,h,mask,{mode}).changed,0,`${mode} ${t} ${side} ${off}`);
+ }
+});
+test('bowed dark run crossing a narrow perpendicular panel leaves the panel intact',()=>{
+ for(const mode of ['normal','mixed','line'])for(const t of [0,1])for(const sign of [-1,1])for(const side of [-1,1])for(const width of [2,5,15]){
+  const [W,H]=t?[72,150]:[150,72],idx=(x,y)=>4*(t?x*W+y:y*W+x);
+  const a=new Uint8ClampedArray(W*H*4).fill(255);
+  for(let x=0;x<150;x++)for(let y=0;y<72;y++){
+   const d=Math.abs(x-75),row=36+sign*Math.round(2*Math.max(0,1-d/20));
+   const v=d<=width?(side*(y-row)<0?160:130):y===row?(d<=20?116:90):130;
+   a.fill(v,idx(x,y),idx(x,y)+3);
+  }
+  const b=restore(a,W,H,new Uint8Array(W*H).fill(1),{mode}).pixels;
+  for(let x=75-width;x<=75+width;x++)for(let y=0;y<72;y++)assert.equal(b[idx(x,y)],a[idx(x,y)],`${mode} ${x} ${y}`);
+  if(mode!=='normal')assert.ok(b[idx(30,36)]>115);
+ }
+});
+test('automatic scope excludes pencil-only pixels even when the union covers the image',()=>{
+ const a=gray(()=>100),pencil=blank.map((_,i)=>i%w>=70?2:0);
+ const both=pencil.map((v,i)=>i%w<72?v|1:v);
+ const scope=mask=>{
+  const {selected,automatic,local,mended,changed}=restore(a,w,h,mask,{painted:true,warm:100});
+  return {selected,automatic,local,mended,changed};
+ };
+ assert.deepEqual(scope(both),{selected:n,automatic:72*h,local:0,mended:0,changed:n});
+ assert.deepEqual(scope(pencil),{selected:10*h,automatic:0,local:0,mended:0,changed:n});
+});
+test('full automatic scope and pixels outside the pencil survive combined global adjustments',()=>{
+ const a=gray((x,y)=>x===40?220:50+x+((y*w+x)%3)*4);
+ const mask=new Uint8Array(n).fill(1),opts={tone:70,noise:55,detail:65};
+ const base=restore(a,w,h,mask,opts);
+ for(let y=0;y<h;y++)mask.fill(3,y*w+39,y*w+42);
+ const result=restore(a,w,h,mask,{...opts,painted:true});
+ assert.equal(result.skippedTone,false);assert.ok(result.local>0&&result.mended>0);
+ for(let i=0;i<n;i++)if(!(mask[i]&2))assert.deepEqual(result.pixels.subarray(4*i,4*i+4),base.pixels.subarray(4*i,4*i+4));
+ assert.equal(result.automatic,n);assert.equal(base.automatic,n);
+});
+test('mend painted RGB damage using clean sides, not previous writes or other masked pixels',()=>{
+ const a=gray(()=>100),m=blank.slice();
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x;
+  m[i]=Math.abs(x-38)<=3?2:0;
+  a.set(m[i]?[80,165,90]:[x+25,x+50,x+85],4*i);
+ }
+ const before=a.slice(),copy=m.slice();
+ const {pixels,selected,local,changed}=restore(a,w,h,m,{painted:true,amount:100});
+ assert.equal(selected,7*h);assert.equal(local,0);assert.equal(changed,7*(h-12));
+ for(let i=0;i<n;i++){
+  const x=i%w,y=Math.floor(i/w);
+  if(!m[i]||y<6||y>=h-6)assert.deepEqual(pixels.slice(i*4,i*4+4),a.slice(i*4,i*4+4));
+  else assert.deepEqual([...pixels.slice(i*4,i*4+4)],[x+25,x+50,x+85,255]);
+ }
+ assert.deepEqual(a,before);assert.deepEqual(m,copy);
+ assert.deepEqual(run(a,m,{painted:true,amount:0}),a);
+ assert.deepEqual(run(a,new Uint8Array(n).fill(2),{painted:true,amount:100}),a);
+ assert.throws(()=>run(a,m,{painted:'true'}));
+});
+test('pencil reaches the far bank independently on each side near all four margins',()=>{
+ for(const vertical of [true,false])for(const mirror of [false,true])for(const width of [10,7,12,13]){
+  const m=blank.slice(),a=gray((x,y)=>{
+   const pos=vertical?x:y,edge=mirror?(vertical?w:h)-1-pos:pos;
+   if(edge<6||edge>=6+width)return 100;
+   m[y*w+x]=2;return 200;
+  });
+  const {pixels,changed,mended}=restore(a,w,h,m,{painted:true,amount:100});
+  const expected=width>12?0:width*((vertical?h:w)-12);
+  assert.equal(changed,expected,`${vertical} ${mirror} ${width}`);
+  assert.equal(mended,expected);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const j=4*(y*w+x);
+   assert.equal(pixels[j],expected&&x>=6&&x<w-6&&y>=6&&y<h-6?100:a[j]);
+  }
+ }
+});
+test('pencil accepts asymmetric diagonal donors but never wraps to another row',()=>{
+ for(const dx of [-1,1])for(const dy of [-1,1]){
+  const x=dx>0?6:w-7,y=dy>0?6:h-7,i=y*w+x,d=dy*w+dx;
+  const m=new Uint8Array(n).fill(2),a=gray(()=>100);
+  a.fill(200,4*i,4*i+3);
+  m[i-d]=m[i+12*d]=0;
+  assert.equal(run(a,m,{painted:true,amount:100})[4*i],100);
+  m.fill(2);m[i+dx]=m[i-7*dx]=0;
+  assert.equal(run(a,m,{painted:true,amount:100})[4*i],200);
+ }
+});
+test('manual pencil follows a crossing edge and respects an erased hole',()=>{
+ const a=gray((x,y)=>x===40&&y!==25?225:y<32?70:180),m=blank.slice();
+ for(let y=0;y<h;y++)if(y!==25)m[y*w+40]=2;
+ const b=run(a,m,{painted:true,amount:100});
+ for(let y=8;y<h-8;y++)assert.equal(b[4*(y*w+40)],y<32?70:180);
+ assert.equal(run(a,m,{painted:true,amount:50})[4*(20*w+40)],148);
+});
+test('reduce faint shoulders in clusters of irregular diagonal scuffs in grain without smoothing unmarked paper',()=>{
+ const W=140,H=120;
+ for(const mode of ['normal','mixed'])for(const sign of [1,-1]){
+  const mask=new Uint8Array(W*H).fill(1),a=new Uint8ClampedArray(W*H*4).fill(255);
+  let seed=271;
+  const clean=[],marks=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   const i=y*W+x;
+   seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+   clean[i]=90+Math.round((seed/2**32-.5)*18);
+   const across=x+sign*Math.round(.72*(y-60));
+   const d=Math.min(...[55,62,72,78,87].map(c=>Math.abs(across-c)));
+   marks[i]=d<=1&&y>20&&y<100?(d?15:36)+(seed%19):0;
+   a.fill(clean[i]+marks[i],4*i,4*i+3);
+   if((x+y)%17===0)mask[i]=0;
+  }
+  const b=restore(a,W,H,mask,{mode}).pixels;
+  let missed=0,total=0;
+  for(let i=0;i<mask.length;i++){
+   if(!mask[i]||!marks[i])assert.equal(b[4*i],a[4*i]);
+   else if(marks[i]>=17&&marks[i]<=33){total++;if(b[4*i]-clean[i]>12)missed++;}
+  }
+  assert.ok(missed<total*.26,`${mode}: ${missed}/${total} high residuals`);
+ }
+});

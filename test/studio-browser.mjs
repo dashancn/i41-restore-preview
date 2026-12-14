@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-grain/':'https://studio.invalid/i41-restore-preview/studio-grain/';
+const live=process.argv.includes('--live'), base=live?'https://dashancn.github.io/i41-restore-preview/studio-mend/':'https://studio.invalid/i41-restore-preview/studio-mend/';
 const files=readdirSync('studio'), dir=mkdtempSync(tmpdir()+'/studio-check-');
 console.log({dir,live});
 const browser=await chromium.launch({executablePath:chromium.executablePath(),args:['--disable-gpu']});
@@ -30,7 +30,7 @@ try{
  const load=async input=>{await $('file').setInputFiles(input);await page.waitForSelector('#run:enabled');};
  const run=async()=>{await $('run').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
  const exportFile=async (name,maskPNG)=>{const d=page.waitForEvent('download');await $('save').click();const dl=await d;await dl.saveAs(`${dir}/${name}-${mobile}.png`);assert.equal(dl.suggestedFilename(),'i41-restored.png');
-  if(name==='scratch'||name==='exclude'){
+  if(['scratch','exclude','mend'].includes(name)){
    const decoded=await page.evaluate(async ([data,mask,original])=>{
     const read=async data=>{
      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
@@ -50,7 +50,7 @@ try{
     }
     return [result.width,result.height,at(200,160),at(200,30),at(70,160)];
    },[readFileSync(`${dir}/${name}-${mobile}.png`).toString('base64'),maskPNG,fixture]);
-   assert.deepEqual(decoded,name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
+   assert.deepEqual(decoded,name==='mend'?[400,320,125,125,94]:name==='exclude'?[400,320,238,125,94]:[400,320,125,238,64]);
   }
  };
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
@@ -63,6 +63,25 @@ try{
  await $('amount').press('End');await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
  const whole=async()=>{await $('all').click();await page.waitForSelector('#save:enabled',{timeout:35000});};
  await whole();assert.deepEqual(await pair(),[125,125]);assert.match(await $('status').textContent(),/整张/);
+ // Compose an automatic full selection with one pencil dab on the dark
+ // line. Verify preview invalidation, exclusion and reversibility.
+ await $('mend').click();assert.ok(await $('save').isDisabled());
+ assert.deepEqual(await pair(),[125,125]);assert.equal(await $('size').inputValue(),'6');
+ const dab=async()=>{
+  await $('mask').scrollIntoViewIfNeeded();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const box=await $('mask').boundingBox();
+  const pos={x:box.width*70.5/400,y:box.height/2};
+  if(mobile)await $('mask').tap({position:pos});else await $('mask').click({position:pos});
+ };
+ await dab();await run();assert.match(await $('status').textContent(),/整张去痕 [1-9]\d* 像素。补痕 [1-9]/);
+ const dark=()=>$('image').evaluate(c=>c.getContext('2d').getImageData(70,160,1,1).data[0]);
+ assert.equal(await dark(),94);assert.deepEqual(await pair(),[125,125]);
+ await exportFile('mend');await $('erase').click();await dab();await run();assert.equal(await dark(),64);
+ assert.match(await $('status').textContent(),/选区去痕 [1-9]/);
+ assert.doesNotMatch(await $('status').textContent(),/补痕 \d+ 像素/);
+ await $('undo').click();await run();assert.equal(await dark(),94);
+ await $('undo').click();await run();assert.equal(await dark(),64);
  assert.ok(await $('all').isDisabled());await $('erase').click();
  await $('mask').scrollIntoViewIfNeeded();await $('mask').click();await run();
  assert.deepEqual(await pair(),[238,125]);
@@ -73,6 +92,48 @@ try{
  await $('undo').click();await $('amount').press('End');await run();assert.deepEqual(await pair(),[100,100]);
  await $('amount').press('Home');assert.ok(await $('save').isDisabled());
  await $('undo').click();assert.ok(await $('all').isEnabled());
+ // Warmth changes every pixel, but only the left 72 columns get automatic coverage.
+ const small=await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=80;c.height=64;
+  const g=c.getContext('2d');g.fillStyle='#646464';g.fillRect(0,0,80,64);return c.toDataURL().split(',')[1];
+ });
+ await load({name:'scope.png',mimeType:'image/png',buffer:Buffer.from(small,'base64')});
+ const dragScope=async (from,to)=>{
+  await $('mask').scrollIntoViewIfNeeded();
+  const b=await $('mask').boundingBox();
+  await page.mouse.move(b.x+b.width*from/80,b.y+1);await page.mouse.down();
+  await page.mouse.move(b.x+b.width*to/80,b.y+b.height);await page.mouse.up();
+ };
+ await $('warm').press('End');await $('mend').click();await $('size').press('End');
+ await dragScope(75,75);await run();const pencilOnly=await $('status').textContent();
+ await $('rect').click();await dragScope(.25,72);
+ assert.ok(await $('mask').evaluate(c=>c.getContext('2d').getImageData(0,0,80,64).data.every((v,i)=>i%4!==3||v>=128)));
+ await run();
+ assert.deepEqual([pencilOnly,await $('status').textContent()].map(text=>text.split('可移动')[0]),[
+  '共修改 5120 像素。补痕 0 像素。','共修改 5120 像素。选区去痕 0 像素。补痕 0 像素。'
+ ]);
+ // An automatic selection must never cover a surviving direct fill, even mid-drag.
+ await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
+ const inkAt=x=>$('mask').evaluate((c,x)=>[...c.getContext('2d').getImageData(x,160,1,1).data],x);
+ const orange=[255,105,0,255],teal=[0,229,206,255];
+ const enclose=async center=>{
+  await $('rect').click();await $('mask').scrollIntoViewIfNeeded();
+  const b=await $('mask').boundingBox(),move=(x,y)=>page.mouse.move(b.x+b.width*x/400,b.y+b.height*y/320);
+  await move(45,140);await page.mouse.down();await move(100,180);
+  assert.deepEqual(await inkAt(70),center);assert.deepEqual(await inkAt(85),teal);
+  await page.mouse.up();assert.deepEqual(await inkAt(70),center);
+ };
+ for(const pencilFirst of [true,false]){
+  if(!pencilFirst)await enclose(teal);
+  await $('mend').click();await dab();assert.deepEqual(await inkAt(70),orange);
+  if(pencilFirst)await enclose(orange);
+  assert.deepEqual(await inkAt(85),teal);
+  await run();assert.equal(await dark(),94);
+  await $('erase').click();await dab();assert.deepEqual(await inkAt(70),[0,0,0,0]);
+  await enclose(teal);await $('undo').click();assert.deepEqual(await inkAt(70),[0,0,0,0]);
+  await $('undo').click();assert.deepEqual(await inkAt(70),orange);
+  await $('clear').click();
+ }
  await load({name:'private.png',mimeType:'image/png',buffer:Buffer.from(fixture,'base64')});
  assert.equal(await $('amount').inputValue(),'82');
  const point=async()=>{const r=await $('mask').boundingBox();return [r.x+r.width/2,r.y+r.height/2];};
@@ -122,6 +183,11 @@ try{
  await $('warm').press('ArrowRight');assert.equal(await $('warm').inputValue(),'1');
  const message=await noChange();assert.match(message,/整图.*未产生变化.*加大/);assert.doesNotMatch(message,/细痕|选区/);
  await $('tone').press('End');assert.match(await noChange(),/明暗范围不适合拉伸/);
+ await load({name:'flat.png',mimeType:'image/png',buffer:Buffer.from(flat,'base64')});
+ await $('mend').click();await dab();await $('erase').click();await dab();
+ assert.equal(await $('mask').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>=128)),false);
+ await $('tone').press('End');assert.match(await noChange(),/明暗范围不适合拉伸/);
+ await $('undo').click();assert.match(await noChange(),/涂窄/);
  await $('file').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid')});
  await page.waitForSelector('#open:enabled');assert.match(await $('status').textContent(),/JPEG/);assert.ok(await $('save').isDisabled());assert.ok(await $('run').isDisabled());
  if(!mobile&&process.env.TRIAL){
@@ -138,6 +204,19 @@ try{
   await run();await exportFile('mixed');await shot('mixed');
   await $('compare').click();const original=await $('image').evaluate(c=>c.toDataURL().split(',')[1]);
   const {writeFileSync}=await import('node:fs');writeFileSync(dir+'/decoded.png',Buffer.from(original,'base64'));
+  await $('compare').click();await $('plus').click();await $('plus').click();
+  const start=await $('mask').boundingBox();
+  await page.mouse.move(start.x+start.width*1090/2589,start.y+start.height*1307/3400);
+  await page.mouse.down();await page.mouse.move(start.x+start.width/2,start.y+start.height/2);await page.mouse.up();
+  for(let i=0;i<2;i++)await $('plus').click();
+  await $('mend').click();
+  const b=await $('mask').boundingBox(),pt=(x,y)=>[b.x+b.width*x/2589,b.y+b.height*y/3400];
+  for(const p of [pt(1058,1312),pt(1121,1303)])assert.equal(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.id,p),'mask');
+  await page.mouse.move(...pt(1058,1312));await page.mouse.down();
+  for(const [x,y] of [[1077,1309],[1093,1307],[1113,1304],[1121,1303]])await page.mouse.move(...pt(x,y),{steps:12});
+  await page.mouse.up();await shot('guide');
+  writeFileSync(dir+'/pencil.png',Buffer.from(await $('mask').evaluate(c=>c.toDataURL().split(',')[1]),'base64'));
+  await run();assert.match(await $('status').textContent(),/补痕 [1-9]/);await exportFile('retouch');await shot('retouch');
  }
  if(!live){
   await $('save').evaluate(()=>{HTMLCanvasElement.prototype.toBlob=cb=>cb(null);});

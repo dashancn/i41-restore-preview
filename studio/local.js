@@ -91,7 +91,7 @@ function scuffs(a,w,h,allow,amount,out,dirs){
     let level=0,count=bins[0];
     function quantile(rank){while(count<rank)count+=bins[++level];return level;}
     const floor=quantile(12),paper=quantile(220),median=quantile(313),bright=quantile(580);
-    if(paper-floor<5||paper-floor>20||median-paper>10||bright-paper<22||bright-paper>60)continue;
+    if(paper-floor<5||paper-floor>20||median-paper>10||bright-paper<18||bright-paper>60)continue;
     // Avoid extending cleanup into print or facial highlights on a
     // busy wider background. The histogram itself may miss those edges.
     let shadows=0,high=0;
@@ -101,17 +101,31 @@ function scuffs(a,w,h,allow,amount,out,dirs){
       if(value<paper-23)shadows++;
       if(value>paper+62)high++;
     }
-    if(shadows>4||high>5||quantile(620)-paper<44)continue;
+    const peak=quantile(620)-paper;
+    // Admit faint shoulders only on grain with both a quiet halo and
+    // clear bright peaks. Keep the stricter fallback on ordinary scuffs.
+    let dense=shadows===0&&high<=2&&paper-floor>=9&&median-paper<=7&&peak>=36;
+    if(dense){
+      let dark=0,hot=0;
+      for(let v=-36;v<=36;v+=4)for(let u=-36;u<=36;u+=4){
+        if(y+v<0||y+v>=h||x+u<0||x+u>=w)continue;
+        const q=a[(y+v)*w+x+u];
+        if(q<paper-20)dark++;
+        if(q>paper+64)hot++;
+      }
+      if(dark>3||hot>4)dense=false;
+    }
+    if(!dense&&(shadows>4||high>5||peak<44||bright-paper<22))continue;
     if(repeats(a,w,y*w+x,paper+20))continue;
     const base=paper+2;
     for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
       const i=(y+v)*w+x+u,p=a[i];
-      if(!allow[i]||p-base<22||out[i]!==p)continue;
+      if(!allow[i]||p-base<(dense?12:22)||out[i]!==p)continue;
       let votes=0,total=0;
       for(const d of dirs){
         for(let r=2;r<=5;r++){
           const l=a[i-r*d],right=a[i+r*d];
-          if(p-Math.max(l,right)<16||Math.abs(l-right)>19||Math.abs(l-base)>15||Math.abs(right-base)>15)continue;
+          if(p-Math.max(l,right)<(dense?10:16)||Math.abs(l-right)>19||Math.abs(l-base)>15||Math.abs(right-base)>15)continue;
           votes++;total+=(l+right)/2;break;
         }
       }
@@ -120,26 +134,53 @@ function scuffs(a,w,h,allow,amount,out,dirs){
   }
 }
 
+// A uniform plateau can look like a bright stripe, and its endpoint
+// can fool the detector of the opposite polarity. Check actual support
+// in a contiguous square containing the proposed pixel, not a sparse grid.
+function plateau(a,i,w){
+  const p=a[i];
+  for(let y=-2;y<=0;y++)for(let x=-2;x<=0;x++){
+    const j=i+y*w+x;
+    let k=0;
+    while(k<9&&Math.abs(a[j+(k%3)+Math.floor(k/3)*w]-p)===0)k++;
+    if(k===9)return true;
+  }
+  return false;
+}
+
 // Narrow lettering may sit in a quiet patch surrounded by bold strokes.
 // Veto proposed light removals if a wider sample spans two large tone groups.
 function protectPrint(a,w,h,out){
+  const columns=new Uint8Array(13);
   for(let y=6;y<h-6;y++)for(let x=6;x<w-6;x++){
     const i=y*w+x;
-    if(out[i]>=a[i])continue;
-    let edges=0;
+    if(out[i]===a[i])continue;
+    if(plateau(a,i,w)){out[i]=a[i];continue;}
+    if(out[i]>a[i])continue;
+    let edges=0,strong=0,aligned=false;
+    columns.fill(0);
     // Count abrupt changes away from the central stroke. Require a
     // sustained change, not a single high sample or a smooth ramp.
-    for(let v=-24;v<=24;v+=4)for(let u=-24;u<=24;u+=4){
-      if(Math.max(Math.abs(u),Math.abs(v))<12)continue;
-      const xx=x+u,yy=y+v;
-      if(xx<4||xx>=w-4||yy<4||yy>=h-4)continue;
-      const j=yy*w+xx;
-      for(const d of [1,w]){
-        const l=a[j-3*d],r=a[j+3*d];
-        if(Math.abs(l-r)>42&&Math.abs(l-a[j-4*d])<16&&Math.abs(r-a[j+4*d])<16)edges++;
+    for(let v=-24;v<=24;v+=4){
+      let row=0;
+      for(let u=-24;u<=24;u+=4){
+        if(Math.max(Math.abs(u),Math.abs(v))<12)continue;
+        const xx=x+u,yy=y+v;
+        if(xx<4||xx>=w-4||yy<4||yy>=h-4)continue;
+        const j=yy*w+xx;
+        for(const d of [1,w]){
+          const l=a[j-3*d],r=a[j+3*d];
+          if(Math.abs(l-r)>42&&Math.abs(l-a[j-4*d])<16&&Math.abs(r-a[j+4*d])<16){
+            edges++;
+            // Do not mistake the sides of the scratch itself for print.
+            if(Math.abs(d===1?u:v)<8)continue;
+            if(Math.abs(l-r)>60)strong++;
+            if((d===1?++columns[(u+24)/4]:++row)>=9)aligned=true;
+          }
+        }
       }
     }
-    if(edges>=14)out[i]=a[i];
+    if(edges>=14||strong>=6||aligned)out[i]=a[i];
   }
 }
 

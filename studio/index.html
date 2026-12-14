@@ -4,11 +4,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>老照片修复 · 纸面细修版</title>
+<title>老照片修复 · 划痕补笔版</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="./style.css">
 <script type="module" src="./app.js"></script></head>
 <body>
-<header><h1><b>i41</b> 老照片修复</h1><span>纸面细修 · 本地处理</span></header>
+<header><h1><b>i41</b> 老照片修复</h1><span>划痕补笔 · 本地处理</span></header>
 <main>
 <section class="desk" aria-label="工作台">
 <div class="row top"><span id="info">本地画布</span><input type="file" id="file" accept="image/jpeg,image/png" hidden><button id="choose" hidden>更换照片</button><button id="close" hidden>关闭照片</button></div>
@@ -25,10 +25,10 @@
 <div class="row"><h2>细痕与斑点</h2><select id="mode" aria-label="痕迹类型"><option value="normal">浅色痕迹</option><option value="mixed">明暗划痕同修</option><option value="dark">深色痕迹</option><option value="line">细长暗线 · 慎用</option></select></div>
 <button id="all" class="primary">整张试修</button>
 <label>去痕力度<input id="amount" type="range" value="82"><output>82</output></label>
-<div class="row tools"><button id="brush" aria-pressed="true">画笔</button><button id="rect" aria-pressed="false">框选</button><button id="erase" aria-pressed="false">橡皮</button></div>
+<div class="row tools"><button id="brush" aria-pressed="true">画笔</button><button id="rect" aria-pressed="false">框选</button><button id="mend" aria-pressed="false">补痕笔</button><button id="erase" aria-pressed="false">橡皮</button></div>
 <label>笔径<input id="size" type="range" min="2" max="800" value="22"><output>22</output></label>
 <div class="row"><button id="undo">撤销一笔</button><button id="clear">清空选区</button></div>
-<p>纸面白痕选「浅色痕迹」，长暗线与白痕并存选「明暗划痕同修」。细线和衣纹也可能被误修。建议框选划痕，或用橡皮把细节从蓝绿色选区中排除。清空选区可重选整张。</p>
+<p>白痕和暗线并存选「明暗划痕同修」。放大预览后，用「补痕笔」沿残痕画细线，再预览。橙色区域直接补色，可能抹掉细节；橡皮擦除两种选区。</p>
 <hr>
 <div class="row"><h2>整图调整</h2><button id="preset">柔和增强</button><button id="zero">归零</button></div>
 <label>明暗拉伸<input id="tone" type="range" value="0"><output>0</output></label>
@@ -42,6 +42,7 @@
 </aside></main>
 <footer><details><summary>使用说明、隐私与限制</summary>
 <p>在照片上拖动画笔或框选。放大后选「移动」拖动画面，再选「画笔」继续。每次预览都从原图重新计算，不叠加上次的结果。修改选区或参数后，请重新预览。预览后可切换原图对比。</p>
+<p>蓝绿色选区自动识别，橙色补痕笔直接用两侧颜色填补（笔径 2–10 原图像素），可单用或配合整张试修。两者共用去痕力度。补痕时可在上次预览上标记，重新预览仍从原图计算。重叠过宽、靠近边缘时可能跳过。两步改动可能重叠，计数不相加。请避开眼睛、文字、发丝。</p>
 <p>可选择整幅照片。孤立的细线可能被误判，建议放大对比。浅色去痕会尝试减淡成片白痕。追踪暗线时会检查轻微弯曲的断续段。边缘 6 像素不修，长线追踪避开边缘 12 像素。明暗拉伸会跳过对比度已较高或过低的照片。降噪和锐化可能影响纹理。本工具不生成新五官，不能重建严重模糊、宽折痕或大片缺损。</p>
 <p>仅处理你有权使用的静态 JPEG 和不透明 PNG。照片只在当前浏览器内处理，不上传、不用于训练。网页托管方可收到页面访问请求。请保留原件：导出为原像素尺寸的 8 位 PNG，色彩按浏览器解码，原文件元数据不保留。更换、关闭照片或刷新页面会丢失当前编辑。</p>
 <a href="./LICENSE.txt">代码许可</a></details></footer>

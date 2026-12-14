@@ -42,20 +42,66 @@ function curve(y){
   return Float32Array.from({length:256},(_,t)=>Math.round(t<lo?a*t/lo:t>hi?b+(t-hi)*(255-b)/(255-hi):a+(t-lo)*(b-a)/(hi-lo))-t);
 }
 
-export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,mode='normal'}={}){
+// Bit 1 is explicitly painted damage, independent of automatic eligibility
+// (bit 0). Never use a painted pixel as a donor, even after it was filled.
+// Traverse four chords. Favor short spans with similar colors on both ends.
+function mend(pixels,src,area,w,h,amount){
+  const dirs=[1,w,w+1,w-1];
+  let mended=0,change=0;
+  for(let y=6;y<h-6;y++)for(let x=6;x<w-6;x++){
+    const i=y*w+x;
+    if(!(area[i]&2))continue;
+    let best=Infinity,left,right,mix;
+    for(const d of dirs){
+      let l=1,r=1;
+      // Allow a point near the side of a stroke to reach the far bank.
+      // The forward step w-1 goes down and left, w+1 down and right.
+      const leftLimit=Math.min(12,d===w?Infinity:d===w-1?w-1-x:x,d===1?Infinity:y);
+      const rightLimit=Math.min(12,d===w?Infinity:d===w-1?x:w-1-x,d===1?Infinity:h-1-y);
+      while(l<=leftLimit&&(area[i-l*d]&2))l++;
+      while(r<=rightLimit&&(area[i+r*d]&2))r++;
+      if(l>leftLimit||r>rightLimit||l+r>13)continue;
+      const a=4*(i-l*d),b=4*(i+r*d);
+      let score=(l+r)*(d===1||d===w?1:Math.SQRT2);
+      for(let k=0;k<3;k++)score+=Math.abs(pixels[a+k]-pixels[b+k])/12;
+      if(score<best){best=score;left=a;right=b;mix=l/(l+r);}
+    }
+    if(best===Infinity)continue;
+    const j=i*4;
+    let before=false,after=false,touched=false;
+    for(let k=0;k<3;k++){
+      const old=pixels[j+k],target=pixels[left+k]*(1-mix)+pixels[right+k]*mix;
+      pixels[j+k]=Math.round(old+(target-old)*amount/100);
+      if(old!==src[j+k])before=true;
+      if(pixels[j+k]!==src[j+k])after=true;
+      if(pixels[j+k]!==old)touched=true;
+    }
+    if(touched)mended++;
+    change+=Number(after)-Number(before);
+  }
+  return {change,mended};
+}
+
+export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,mode='normal',painted=false}={}){
   limits(w,h);
   const n=w*h;
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     !['normal','dark','line','mixed'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     typeof painted!=='boolean'||!['normal','dark','line','mixed'].includes(mode)||![tone,noise,detail,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
-  const y=new Uint8Array(n);let selected=0;
+  const auto=painted?new Uint8Array(n):mask;
+  const y=new Uint8Array(n);let selected=0,automatic=0;
   for(let i=0,j=0;i<n;i++,j+=4){
     if(src[j+3]!==255)throw new Error('暂不支持透明图片，请使用不透明的照片。');
+    if(painted){
+      if(mask[i]>3)throw new RangeError('补痕选区无效。');
+      auto[i]=mask[i]&1;
+    }
+    if(auto[i])automatic++;
     if(mask[i])selected++;
     y[i]=(19595*src[j]+38470*src[j+1]+7471*src[j+2]+32768)>>>16;
   }
   // Pixel count is bounded at decode. Selection coverage allocates no additional buffers.
-  const repaired=selected&&amount?clean(y,w,h,mask,mode,amount):y;
+  const repaired=automatic&&amount?clean(y,w,h,auto,mode,amount):y;
   const delta=tone?curve(repaired):null, pixels=src.slice();
   let changed=0,local=0;
   for(let i=0,j=0;i<n;i++,j+=4){
@@ -75,5 +121,8 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,amount=82,m
     pixels[j]=src[j]+d+warm*.16;pixels[j+1]=src[j+1]+d;pixels[j+2]=src[j+2]+d-warm*.16;
     if(pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2])changed++;
   }
-  return {pixels,selected,local,changed,skippedTone:!!tone&&!delta};
+  // Finish after global adjustments so the pencil cannot change the tone
+  // curve or leak into unpainted pixels via sharpening or noise reduction.
+  const {change,mended}=painted&&amount?mend(pixels,src,mask,w,h,amount):{change:0,mended:0};
+  return {pixels,selected,automatic,local,changed:changed+change,mended,skippedTone:!!tone&&!delta};
 }
