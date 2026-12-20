@@ -801,7 +801,7 @@ function flatRun(a,i,w,h){
   return false;
 }
 
-export function patina(a,w,h,allow,amount,src,pixels,retouch=false){
+export function patina(a,w,h,allow,amount,src,pixels,retouch=false,reduceBlemishes=null){
   const out=a.slice(),guard=structure(a,w,h);
   const next=new Uint8Array(a.length);
   flakePass(a,w,h,6,out);
@@ -826,6 +826,10 @@ export function patina(a,w,h,allow,amount,src,pixels,retouch=false){
   if(retouch){
     // Mask the write, not the estimate: exclusions must not change donors.
     retouchResidual(out,a,w,h,amount,pixels);
+    if(reduceBlemishes){
+      reduceBlemishes(pixels,w,h,{source:src,mask:allow,amount});
+      for(let i=0,j=0;i<a.length;i++,j+=4)out[i]=(19595*pixels[j]+38470*pixels[j+1]+7471*pixels[j+2]+32768)>>>16;
+    }
     for(let i=0;i<a.length;i++)if(!allow[i]){
       out[i]=a[i];const j=4*i;
       pixels[j]=src[j];pixels[j+1]=src[j+1];pixels[j+2]=src[j+2];

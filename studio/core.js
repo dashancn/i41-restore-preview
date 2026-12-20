@@ -135,11 +135,13 @@ function refocus(y,w,h,strength){
   return out;
 }
 
-export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amount=82,mode='normal',painted=false}={}){
+function luma(rgb,j){return (19595*rgb[j]+38470*rgb[j+1]+7471*rgb[j+2]+32768)>>>16;}
+
+export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amount=82,mode='normal',painted=false,clarity=0}={},stages={}){
   limits(w,h);
-  const n=w*h;
+  const n=w*h,deep=mode==='deep'&&typeof stages.reduceBlemishes==='function';
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     typeof painted!=='boolean'||!['normal','dark','line','mixed','clean','patina','retouch'].includes(mode)||![tone,noise,detail,focus,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     typeof painted!=='boolean'||(!deep&&!['normal','dark','line','mixed','clean','patina','retouch'].includes(mode))||(clarity!==0&&typeof stages.recoverClarity!=='function')||![tone,noise,detail,focus,amount,clarity,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
   const auto=painted?new Uint8Array(n):mask;
   const y=new Uint8Array(n);let selected=0,automatic=0;
@@ -151,23 +153,45 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amo
     }
     if(auto[i])automatic++;
     if(mask[i])selected++;
-    y[i]=(19595*src[j]+38470*src[j+1]+7471*src[j+2]+32768)>>>16;
+    y[i]=luma(src,j);
   }
   // Pixel count is bounded at decode. Selection coverage allocates no additional buffers.
-  const pixels=src.slice();
-  const portrait=mode==='patina'||mode==='retouch';
-  const repaired=!automatic||!amount?y:portrait?
-    patina(y,w,h,auto,amount,src,pixels,mode==='retouch'):mode==='clean'?
+  let pixels=src.slice();
+  const portrait=deep||mode==='patina'||mode==='retouch';
+  const localY=!automatic||!amount?y:portrait?
+    patina(y,w,h,auto,amount,src,pixels,deep||mode==='retouch',deep?stages.reduceBlemishes:null):mode==='clean'?
     clearMarks(y,w,h,auto,amount,src,pixels):clean(y,w,h,auto,mode,amount);
+  let local=0,clarified=0;
+  const rgbLocal=mode==='clean'||portrait;
+  const lumaRepair=!rgbLocal&&localY!==y;
+  // Reuse y for the global filters. localY retains the unclipped repair;
+  // the original luma remains available from src for the final write.
+  const repaired=clarity?y:localY;
+  let beforeLumaClarity=null;
+  if(clarity){
+    // Freeze the actual 8-bit local composite, not a previous preview. The
+    // original is a veto-only guide. The pencil must not influence this pass.
+    for(let i=0,j=0;i<n;i++,j+=4){
+      if(lumaRepair){const d=localY[i]-y[i];for(let c=0;c<3;c++)pixels[j+c]+=d;}
+      if(pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2])local++;
+    }
+    const before=pixels;
+    if(lumaRepair)beforeLumaClarity=before;
+    pixels=stages.recoverClarity(before,w,h,{strength:clarity,guide:src});
+    for(let i=0,j=0;i<n;i++,j+=4){
+      if(pixels[j]===before[j]&&pixels[j+1]===before[j+1]&&pixels[j+2]===before[j+2])repaired[i]=localY[i];
+      else {clarified++;repaired[i]=luma(pixels,j);}
+    }
+  }
   const lift=focus?refocus(repaired,w,h,focus):null;
   const delta=tone?curve(repaired):null;
-  let changed=0,local=0;
+  let changed=0;
   for(let i=0,j=0;i<n;i++,j+=4){
     const v=repaired[i];
-    let d=mode==='clean'||portrait?0:v-y[i]; // Color repairs are already in pixels.
-    if(d||pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2])local++;
-    if(lift)d+=lift[i];
-    if(delta)d+=delta[v]*tone/100;
+    const localD=lumaRepair?localY[i]-(clarity?luma(src,j):y[i]):0;
+    if(!clarity&&(localD||pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2]))local++;
+    const focusD=lift?lift[i]:0,toneD=delta?delta[v]*tone/100:0;
+    let textureD=0;
     if((noise||detail)&&i>=w&&i<n-w&&i%w>0&&i%w<w-1){
       // Range-weighted cross filter; sharpen only within a limited intensity band.
       let sum=0,weight=1,mean=0;
@@ -176,14 +200,23 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amo
         const factor=Math.max(0,1-Math.abs(diff)/26);
         sum+=diff*factor;weight+=factor;mean+=diff*.25;
       }
-      d+=sum/weight*noise*.0075-Math.max(-9,Math.min(9,mean*.38))*detail*.01;
+      textureD=sum/weight*noise*.0075-Math.max(-9,Math.min(9,mean*.38))*detail*.01;
     }
-    // Apply d before warmth: rounding can change the pencil's donor choice.
-    pixels[j]=pixels[j]+d+warm*.16;pixels[j+1]=pixels[j+1]+d;pixels[j+2]=pixels[j+2]+d-warm*.16;
+    // Preserve the legacy addition order (including warmth last) on each
+    // untouched channel. A changed byte already includes the local repair.
+    const d=localD+focusD+toneD+textureD;
+    let r,g,b;
+    if(beforeLumaClarity&&localD){
+      const globalD=focusD+toneD+textureD;
+      r=pixels[j]===beforeLumaClarity[j]?src[j]+d:pixels[j]+globalD;
+      g=pixels[j+1]===beforeLumaClarity[j+1]?src[j+1]+d:pixels[j+1]+globalD;
+      b=pixels[j+2]===beforeLumaClarity[j+2]?src[j+2]+d:pixels[j+2]+globalD;
+    }else {r=pixels[j]+d;g=pixels[j+1]+d;b=pixels[j+2]+d;}
+    pixels[j]=r+warm*.16;pixels[j+1]=g;pixels[j+2]=b-warm*.16;
     if(pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2])changed++;
   }
   // Finish after global adjustments so the pencil cannot change the tone
   // curve or leak into unpainted pixels via sharpening or noise reduction.
   const {change,mended}=painted&&amount?mend(pixels,src,mask,w,h,amount):{change:0,mended:0};
-  return {pixels,selected,automatic,local,changed:changed+change,mended,skippedTone:!!tone&&!delta};
+  return {pixels,selected,automatic,local,clarified,changed:changed+change,mended,skippedTone:!!tone&&!delta};
 }
