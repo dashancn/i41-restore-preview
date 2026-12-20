@@ -475,7 +475,7 @@ test('check encoded geometry before decoding',()=>{
  for(const b of [png.subarray(0,20),Buffer.from('<svg/>'),Buffer.from('ffd8ffe1ffff','hex')])assert.throws(()=>header(b));
 });
 test('static release inventory, no upload or model path',()=>{
- const files=readdirSync('studio').sort();assert.deepEqual(files,['LICENSE.txt','app.js','core.js','index.html','local.js','style.css','worker.js']);
+ const files=readdirSync('studio').sort();assert.deepEqual(files,['LICENSE.txt','app.js','core.js','index.html','local.js','residual.js','style.css','worker.js']);
  const content=files.filter(f=>f.endsWith('js')).map(f=>readFileSync('studio/'+f,'utf8')).join('');
  assert.doesNotMatch(content,/fetch\(|sendBeacon|XMLHttpRequest|WebSocket|localStorage|indexedDB|innerHTML|\.onnx|\.wasm/);
  assert.match(readFileSync('studio/index.html','utf8'),/connect-src 'none'/);

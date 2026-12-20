@@ -139,7 +139,7 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amo
   limits(w,h);
   const n=w*h;
   if(!(src instanceof Uint8ClampedArray)||src.length!==4*n||!(mask instanceof Uint8Array)||mask.length!==n||
-     typeof painted!=='boolean'||!['normal','dark','line','mixed','clean','patina'].includes(mode)||![tone,noise,detail,focus,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
+     typeof painted!=='boolean'||!['normal','dark','line','mixed','clean','patina','retouch'].includes(mode)||![tone,noise,detail,focus,amount,Math.abs(warm)].every(v=>Number.isInteger(v)&&v>=0&&v<=100)||!Number.isInteger(warm))
     throw new RangeError('参数不正确，请重置后再试。');
   const auto=painted?new Uint8Array(n):mask;
   const y=new Uint8Array(n);let selected=0,automatic=0;
@@ -155,15 +155,16 @@ export function restore(src,w,h,mask,{tone=0,noise=0,detail=0,warm=0,focus=0,amo
   }
   // Pixel count is bounded at decode. Selection coverage allocates no additional buffers.
   const pixels=src.slice();
-  const repaired=!automatic||!amount?y:mode==='patina'?
-    patina(y,w,h,auto,amount,src,pixels):mode==='clean'?
+  const portrait=mode==='patina'||mode==='retouch';
+  const repaired=!automatic||!amount?y:portrait?
+    patina(y,w,h,auto,amount,src,pixels,mode==='retouch'):mode==='clean'?
     clearMarks(y,w,h,auto,amount,src,pixels):clean(y,w,h,auto,mode,amount);
   const lift=focus?refocus(repaired,w,h,focus):null;
   const delta=tone?curve(repaired):null;
   let changed=0,local=0;
   for(let i=0,j=0;i<n;i++,j+=4){
     const v=repaired[i];
-    let d=mode==='clean'||mode==='patina'?0:v-y[i]; // Color repairs are already in pixels.
+    let d=mode==='clean'||portrait?0:v-y[i]; // Color repairs are already in pixels.
     if(d||pixels[j]!==src[j]||pixels[j+1]!==src[j+1]||pixels[j+2]!==src[j+2])local++;
     if(lift)d+=lift[i];
     if(delta)d+=delta[v]*tone/100;

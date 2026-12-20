@@ -1,3 +1,4 @@
+import {retouchResidual} from './residual.js';
 // Require agreeing flanks and a quiet neighborhood. This is not semantic
 // recognition: even a genuine isolated fine line can resemble damage.
 export function clean(a,w,h,allow,mode='normal',amount=82) {
@@ -800,7 +801,7 @@ function flatRun(a,i,w,h){
   return false;
 }
 
-export function patina(a,w,h,allow,amount,src,pixels){
+export function patina(a,w,h,allow,amount,src,pixels,retouch=false){
   const out=a.slice(),guard=structure(a,w,h);
   const next=new Uint8Array(a.length);
   flakePass(a,w,h,6,out);
@@ -817,10 +818,18 @@ export function patina(a,w,h,allow,amount,src,pixels){
   soften(out,w,h,3,20,next);
   soften(next,w,h,4,17,out);
   for(let i=0;i<a.length;i++){
-    if(!allow[i]){out[i]=a[i];continue;}
+    if(!retouch&&!allow[i]){out[i]=a[i];continue;}
     const j=4*i,d=(out[i]-a[i])*amount/100*(1-guard[i]*.01);
     for(let c=0;c<3;c++)pixels[j+c]=src[j+c]+d;
     out[i]=(19595*pixels[j]+38470*pixels[j+1]+7471*pixels[j+2]+32768)>>>16;
+  }
+  if(retouch){
+    // Mask the write, not the estimate: exclusions must not change donors.
+    retouchResidual(out,a,w,h,amount,pixels);
+    for(let i=0;i<a.length;i++)if(!allow[i]){
+      out[i]=a[i];const j=4*i;
+      pixels[j]=src[j];pixels[j+1]=src[j+1];pixels[j+2]=src[j+2];
+    }
   }
   return out;
 }

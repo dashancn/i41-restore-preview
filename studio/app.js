@@ -15,6 +15,7 @@ function sync(){
   $('welcome').hidden=!!source;
   for(const id of ['file','open','choose','close'])$(id).disabled=busy||!supported;
   for(const id of ['tools','views','run'])$(id).disabled=busy||!source;
+  if($('retouch'))$('retouch').disabled=!!strokes.length;
   $('portrait').disabled=$('all').disabled=!!strokes.length;
   $('clear').disabled=$('undo').disabled=!strokes.length;
   $('compare').disabled=busy||!result;
@@ -98,14 +99,14 @@ async function load(file){
     image.width=mask.width=w;image.height=mask.height=h;
     ctx.putImageData(data,0,0);
     source=data;selectionSize=$('size').value=Math.max(8,Math.min(300,Math.round(Math.min(w,h)*.04)));
-    finish(j,'密集斑驳的老肖像点「人像强修」，其他照片点「整张试修」或框选。');view(true);
+    finish(j,$('retouch')?'「人像强修」减淡折痕；「残斑精修」在强修后复查小斑与浅折痕。':'密集斑驳的老肖像点「人像强修」，其他照片点「整张试修」或框选。');view(true);
   }catch(e){if(active(j)){reset();finish(j,e instanceof DOMException?'无法解码，请换用完整的 JPEG 或 PNG。':e.message,true);}}
   finally{bitmap?.close();}
 }
 $('file').onchange=e=>{const file=e.target.files[0];e.target.value='';load(file);};
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();if(!source)load(e.dataTransfer.files[0]);else if(!job)say('请先保存结果，再点击更换照片。');};
 for(const id of sliders)$(id).oninput=()=>edit();
-$('amount').oninput=$('mode').onchange=()=>edit($('mode').value==='patina'?'人像磨损模式会柔化纹理，可能误删眼部高光或发丝。请放大对比。':['clean','line','mixed'].includes($('mode').value)?'可能误删发丝、文字或建筑细线，建议框选划痕后预览。':'去痕设置已变更，请重新预览。');
+$('amount').oninput=$('mode').onchange=()=>edit($('mode').value==='retouch'?'残斑精修在原人像强修后检查残留痕迹。请避开眼口和细字。':$('mode').value==='patina'?'人像磨损模式会柔化纹理，可能误删眼部高光或发丝。请放大对比。':['clean','line','mixed'].includes($('mode').value)?'可能误删发丝、文字或建筑细线，建议框选划痕后预览。':'去痕设置已变更，请重新预览。');
 $('size').oninput=()=>{
   if(tool==='mend')pencilSize=+$('size').value;else selectionSize=+$('size').value;
   $('size').nextElementSibling.value=$('size').value;};
@@ -168,11 +169,13 @@ mask.onpointerup=e=>{
 };
 mask.onlostpointercapture=mask.onpointercancel=e=>{if(gesture?.id===e.pointerId){gesture=null;redraw();sync();}};
 // A full selection is one undoable stroke; never override exclusions.
-$('portrait').onclick=()=>{
+function portraitShortcut(mode){
   if(!source||job||gesture||strokes.length)return;
-  if(!+$('amount').value)return say('去痕力度为 0，请调高后再人像强修。',true);
-  $('mode').value='patina';edit();$('all').click();
-};
+  if(!+$('amount').value)return say(mode==='patina'?'去痕力度为 0，请调高后再人像强修。':'去痕力度为 0，请调高后再残斑精修。',true);
+  $('mode').value=mode;edit();$('all').click();
+}
+$('portrait').onclick=()=>portraitShortcut('patina');
+if($('retouch'))$('retouch').onclick=()=>portraitShortcut('retouch');
 $('all').onclick=()=>{
   if(!source||job||gesture||strokes.length)return;
   if(!+$('amount').value)return say('去痕力度为 0，请调高后整张试修。',true);
@@ -226,7 +229,7 @@ $('run').onclick=()=>{
         const output=new ImageData(data.pixels,w,h);
         if(!active(j))return;
         ctx.putImageData(output,0,0);result=output;
-        const local=data.automatic?`${data.automatic===w*h?'整张':'选区'}去痕 ${data.local} 像素。${options.mode==='patina'&&data.local?'含纹理柔化，不是损伤计数。':''}`:'';
+        const local=data.automatic?`${data.automatic===w*h?'整张':'选区'}去痕 ${data.local} 像素。${['patina','retouch'].includes(options.mode)&&data.local?'含纹理柔化，不是损伤计数。':''}`:'';
         const pencil=options.painted?`补痕 ${data.mended} 像素。`:'';
         finish(j,`共修改 ${data.changed} 像素。${options.focus?`整图去模糊强度 ${options.focus}。`:''}${local}${pencil}${data.skippedTone?'已跳过明暗拉伸。':''}可移动对比，用补痕笔补残痕，或用画笔编辑。`);
       }catch{result=null;finish(j,'无法显示结果，请使用较小的照片。',true);}
